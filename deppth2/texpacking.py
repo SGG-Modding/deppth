@@ -10,6 +10,8 @@ try:
 except ImportError as e:
     print("These scripts requires the PyTexturePacker and pillow packages. Please install them with pip.")
 
+LOW_RES_SCALE_RATIO = 1.5
+
 # To use these scripts, you'll need to pip install scipy and PyTexturePacker in addition to deppth and pillow
 @requires('PIL.Image', 'PyTexturePacker')
 def build_atlases(source_dir, target_dir, basename, size, include_hulls=False):
@@ -31,8 +33,21 @@ def build_atlases(source_dir, target_dir, basename, size, include_hulls=False):
 
     return (hulls, namemap)
 
+@requires('PIL.Image')
+def shrink_image(image_path, ratio = LOW_RES_SCALE_RATIO):
+    img = PIL.Image.open(image_path)
+    original_size = img.size
+    new_size = (round(original_size[0]/ratio), round(original_size[1]/ratio))
+    img = img.resize(new_size, PIL.Image.Resampling.LANCZOS)
+    img.save(image_path)
+    actual_ratio = {
+        "x": original_size[0]/new_size[0],
+        "y": original_size[1]/new_size[1],
+    }
+    return actual_ratio, img.size
+
 @requires('PIL.Image', 'PyTexturePacker')
-def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls=False, logger=lambda s: None, codec='RGBA'):
+def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls=False, logger=lambda s: None, codec='RGBA', lowres=False):
     """
     Build texture atlases from images within a source directory.
 
@@ -96,6 +111,10 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
         temp_path = os.path.join(temp_dir, temp_filename)
 
         shutil.copy2(original_path, temp_path)
+        if lowres:
+            shrink_ratio, new_size = shrink_image(temp_path)
+            scaleRatioMap[rel_path]["x"] *= shrink_ratio["x"]
+            scaleRatioMap[rel_path]["y"] *= shrink_ratio["y"]
         temp_files.append(temp_path)
         temp_name_mapping[temp_filename] = rel_path
 

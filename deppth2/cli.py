@@ -45,7 +45,8 @@ def main():
     hadespack_parser.add_argument('-t', '--target', metavar='target', default='ThunderstoreTeamName-MyPackage', help='Filenames created will start with this plus a number')
     hadespack_parser.add_argument('-c', '--codec', metavar='codec', default = "RGBA", help='Specify the image codec to use for packing, default is RGBA, often used is BC7 because of max chunk size being 32MB')
     hadespack_parser.add_argument('-dP', '--deppthpack', metavar='deppthpack', default='True', help='Automatically Pack your images and Manifest using deppth2')
-    hadespack_parser.add_argument('-iH', '--includehulls', metavar='includehulls', default = "False", help='Set to anything if you want hull points computed and added')
+    hadespack_parser.add_argument('-iH', '--includehulls', metavar='includehulls', default = 'False', help='Set to anything if you want hull points computed and added')
+    hadespack_parser.add_argument('-lR', '--lowres', action='store_true', default=False, help='Create lower resolution package.')
     hadespack_parser.set_defaults(func=cli_hadespack)
 
     args = parser.parse_args()
@@ -85,6 +86,7 @@ def cli_hadespack(args):
     source = args.source
     target = args.target
     codec = args.codec
+    lowres = args.lowres
 
     deppth2 = True
     if args.deppthpack != "True":
@@ -94,7 +96,7 @@ def cli_hadespack(args):
     if args.includehulls != "False":
         hulls = True
 
-    build_atlases_hades(source, target, deppth2, hulls, codec=codec)
+    build_atlases_hades(source, target, deppth2, hulls, codec=codec, lowres=lowres)
 
 def cli_patch(args):
     package = args.package
