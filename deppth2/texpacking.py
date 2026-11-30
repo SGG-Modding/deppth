@@ -2,7 +2,7 @@ from pathlib import Path
 from .utils import requires
 from deppth2.entries import AtlasEntry
 
-import json, os, shutil, re, tempfile
+import json, os, shutil, re, tempfile, traceback
 
 try:
     import PyTexturePacker
@@ -35,16 +35,16 @@ def build_atlases(source_dir, target_dir, basename, size, include_hulls=False):
 
 @requires('PIL.Image')
 def shrink_image(image_path, ratio = LOW_RES_SCALE_RATIO):
-    img = PIL.Image.open(image_path)
-    original_size = img.size
-    new_size = (round(original_size[0]/ratio), round(original_size[1]/ratio))
-    img = img.resize(new_size, PIL.Image.Resampling.LANCZOS)
-    img.save(image_path)
+    with PIL.Image.open(image_path) as img:
+        original_size = img.size
+        new_size = (round(original_size[0]/ratio), round(original_size[1]/ratio))
+        resized = img.resize(new_size, PIL.Image.Resampling.LANCZOS)
+    resized.save(image_path)
     actual_ratio = {
         "x": original_size[0]/new_size[0],
         "y": original_size[1]/new_size[1],
     }
-    return actual_ratio, img.size
+    return actual_ratio, resized.size
 
 @requires('PIL.Image', 'PyTexturePacker')
 def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls=False, logger=lambda s: None, codec='RGBA', lowres=False):
@@ -57,7 +57,7 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
         deppth2_pack (bool, optional): If True, automatically call pack for putting the built atlases into a SGG .pkg file. Defaults to True.
         include_hulls (bool, optional): If True, computes convex hull points of images and includes them in the atlas data. Defaults to False.
         logger (callable, optional): A logging function that accepts a single string argument. Defaults to a no-op (does nothing).
-        codex (str, optional): the codec in which to encode the textures. Supported codecs: 'RGBA', 'BC7'.
+        codec (str, optional): the codec in which to encode the textures. Supported codecs: 'RGBA', 'BC7'.
         lowres (bool, optional): If True, creates low resolution texture package by resizing all textures before packing them.
 
     Returns:
@@ -90,39 +90,52 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
     scaleRatioMap = {}
     manifestHulls = {}
 
-    temp_dir = tempfile.mkdtemp()
     temp_name_mapping = {}
     temp_files = []
 
     for file_path in files:
         rel_path = os.path.relpath(file_path, source_dir)
-
-        # Build hulls for each image so we can store them later
-        if include_hulls:
-            hulls[rel_path] = get_hull_points(file_path)
-        else:
-            hulls[rel_path] = []
         namemap[rel_path] = str(file_path)
-
         scaleRatioMap[rel_path] = get_scale_ratio(file_path)
-        manifestHulls[rel_path] = get_hull_from_manifest(file_path)
 
     # Create temporary images with unique names for PyTexturePacker to not override when creating the json file
-    for rel_path, original_path in namemap.items():
-        temp_filename = f"img_{len(temp_files)}.png"
-        temp_path = os.path.join(temp_dir, temp_filename)
+    temp_dir = tempfile.mkdtemp()
+    try:
+        for rel_path, original_path in namemap.items():
+            temp_filename = f"img_{len(temp_files)}.png"
+            temp_path = os.path.join(temp_dir, temp_filename)
 
-        shutil.copy2(original_path, temp_path)
-        if lowres:
-            shrink_ratio, new_size = shrink_image(temp_path)
-            scaleRatioMap[rel_path]["x"] *= shrink_ratio["x"]
-            scaleRatioMap[rel_path]["y"] *= shrink_ratio["y"]
-        temp_files.append(temp_path)
-        temp_name_mapping[temp_filename] = rel_path
+            shutil.copyfile(original_path, temp_path)
+            shrink_ratio = None
+            if lowres:
+                shrink_ratio, new_size = shrink_image(temp_path)
+                scaleRatioMap[rel_path]["x"] *= shrink_ratio["x"]
+                scaleRatioMap[rel_path]["y"] *= shrink_ratio["y"]
 
-    packer = PyTexturePacker.Packer.create(max_width=4096, max_height=4096, bg_color=0x00000000, atlas_format='json',
-        enable_rotated=False, trim_mode=1, border_padding=0, shape_padding=1)
-    packer.pack(temp_files, f'{basename}%d')#use temp instead
+            if include_hulls:
+                hulls[rel_path] = get_hull_points(temp_path)
+            if not hulls.get(rel_path):
+                manifest_hull = get_hull_from_manifest(original_path, shrink_ratio)
+                if lowres:
+                    hulls[rel_path] = [(point["x"], point["y"]) for point in manifest_hull]
+                else:
+                    manifestHulls[rel_path] = manifest_hull
+
+            temp_files.append(temp_path)
+            temp_name_mapping[temp_filename] = rel_path
+
+        packer = PyTexturePacker.Packer.create(max_width=4096, max_height=4096, bg_color=0x00000000, atlas_format='json',
+            enable_rotated=False, trim_mode=1, border_padding=0, shape_padding=1)
+        try:
+            packer.pack(temp_files, f'{basename}%d')#use temp instead
+        except OSError as error:
+            # PyTexturePacker leaves its input handle in the traceback if decoding fails
+            while error is not None:
+                traceback.clear_frames(error.__traceback__)
+                error = error.__cause__ or error.__context__
+            raise
+    finally:
+        shutil.rmtree(temp_dir)
 
     # Now, loop through the atlases made and transform them to be the right format
     index = 0
@@ -173,8 +186,6 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
         path_clean = path.replace('/', '\\').replace('\\', '\\\\')
         print(path_clean)
 
-    shutil.rmtree(temp_dir)
-
 def get_scale_ratio(path):
     default_scale = {"x":1.0, "y":1.0}
     image_manifest_path = os.path.splitext(path)[0] + ".json"
@@ -184,14 +195,35 @@ def get_scale_ratio(path):
         return image_manifest.get("scaleRatio", default_scale)
     return default_scale
 
-def get_hull_from_manifest(path):
+def get_hull_from_manifest(path, shrink_ratio):
     default_hull = []
     image_manifest_path = os.path.splitext(path)[0] + ".json"
-    if os.path.exists(image_manifest_path):
-        with open(image_manifest_path, 'r') as f:
-            image_manifest = json.load(f)
-        return image_manifest.get("hull", default_hull)
-    return default_hull
+    if not os.path.exists(image_manifest_path):
+        return default_hull
+    with open(image_manifest_path, 'r') as f:
+        image_manifest = json.load(f)
+    hull = image_manifest.get("hull", default_hull)
+    if shrink_ratio is None:
+        return hull
+    if not hull:
+        return default_hull
+
+    # Uncenter the saved hull before scaling it into the resized image's pixel coordinates
+    try:
+        top_left, rect = image_manifest["topLeft"], image_manifest["rect"]
+        center_x = top_left["x"] + round(rect["width"] / 2.0)
+        center_y = top_left["y"] + round(rect["height"] / 2.0)
+    except (KeyError, TypeError) as error:
+        raise ValueError(
+            f"{path}: --lowres needs topLeft and rect in the source JSON to preserve its hull. "
+            "Use --includehulls to regenerate the hull or supply the original trim metadata."
+        ) from error
+
+    return [
+        {"x": (point["x"] + center_x) / shrink_ratio["x"],
+         "y": (point["y"] + center_y) / shrink_ratio["y"]}
+        for point in hull
+    ]
 
 def get_hull_points(path):
     try:
@@ -199,15 +231,15 @@ def get_hull_points(path):
     except ImportError as e:
         print("To build hulls, you need the scipy package. Please install it with pip.")
 
-    im = PIL.Image.open(path)
     points = []
 
-    width, height = im.size
-    for x in range(width):
-        for y in range(height):
-            a = im.getpixel((x, y))[3]
-            if a > 4:
-                points.append((x, y))
+    with PIL.Image.open(path) as im:
+        width, height = im.size
+        for x in range(width):
+            for y in range(height):
+                a = im.getpixel((x, y))[3]
+                if a > 4:
+                    points.append((x, y))
 
     if (len(points)) > 0:
         try:
@@ -281,7 +313,7 @@ def transform_hull(hull, topLeft, size):
     def transform_point(point):
         x = point[0] - topLeft['x'] - round(size[0]/2.0)
         y = point[1] - topLeft['y'] - round(size[1]/2.0)
-        return {'x': x, 'y': y}
+        return {'x': round(x), 'y': round(y)}
 
     new_hull = []
     for point in hull:

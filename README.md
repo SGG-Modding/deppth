@@ -120,3 +120,4 @@ For example, if the package was in the folder by itself its file path in-game wo
     -c or --codec is to specify the image codec to use for packing, default is RGBA, often used is BC7 because of max chunk size being 32MB.
     -sP or --skippack (not used above) set to skip automatic packing of images and Manifest.
     -iH or --includehulls (not used above) set to calculate hull points.
+    -lR or --lowres downscales input (such as a 1080p package source) by a factor of 1.5 (which you can then use as a 720p package).
