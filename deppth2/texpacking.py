@@ -57,6 +57,8 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
         deppth2_pack (bool, optional): If True, automatically call pack for putting the built atlases into a SGG .pkg file. Defaults to True.
         include_hulls (bool, optional): If True, computes convex hull points of images and includes them in the atlas data. Defaults to False.
         logger (callable, optional): A logging function that accepts a single string argument. Defaults to a no-op (does nothing).
+        codex (str, optional): the codec in which to encode the textures. Supported codecs: 'RGBA', 'BC7'.
+        lowres (bool, optional): If True, creates low resolution texture package by resizing all textures before packing them.
 
     Returns:
         None
