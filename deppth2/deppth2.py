@@ -130,6 +130,8 @@ def pack_3d(source_dir, package, logger=lambda s: None, codec='BC7', is3D=False,
   curdir = os.getcwd()
   source = os.path.join(curdir, source_dir)
   target = package or f'{Path(source).name}.pkg'
+  if not target.lower().endswith('.pkg'):
+    target += '.pkg'
   basename = os.path.splitext(os.path.basename(target))[0]
 
   if mip_count < 1:
