@@ -44,8 +44,9 @@ def main():
     hadespack_parser.add_argument('-s', '--source', metavar='source', default='MyPackage', type=str, help='The directory to recursively search for images in, default is current folder')
     hadespack_parser.add_argument('-t', '--target', metavar='target', default='ThunderstoreTeamName-MyPackage', help='Filenames created will start with this plus a number')
     hadespack_parser.add_argument('-c', '--codec', metavar='codec', default = "RGBA", help='Specify the image codec to use for packing, default is RGBA, often used is BC7 because of max chunk size being 32MB')
-    hadespack_parser.add_argument('-dP', '--deppthpack', metavar='deppthpack', default='True', help='Automatically Pack your images and Manifest using deppth2')
-    hadespack_parser.add_argument('-iH', '--includehulls', metavar='includehulls', default = "False", help='Set to anything if you want hull points computed and added')
+    hadespack_parser.add_argument('-sP', '--skippack', action='store_true', help='Skip automatic packing of images and Manifest using deppth2')
+    hadespack_parser.add_argument('-iH', '--includehulls', action='store_true', help='Compute and include hull points in the package')
+    hadespack_parser.add_argument('-lR', '--lowres', action='store_true', help='Create lower resolution package, scales down all textures\' dimensions by 1.5 before packing them')
     hadespack_parser.set_defaults(func=cli_hadespack)
 
     args = parser.parse_args()
@@ -85,16 +86,11 @@ def cli_hadespack(args):
     source = args.source
     target = args.target
     codec = args.codec
+    lowres = args.lowres
+    deppth2 = not args.skippack
+    hulls = args.includehulls
 
-    deppth2 = True
-    if args.deppthpack != "True":
-        deppth2 = False
-
-    hulls = False
-    if args.includehulls != "False":
-        hulls = True
-
-    build_atlases_hades(source, target, deppth2, hulls, codec=codec)
+    build_atlases_hades(source, target, deppth2, hulls, codec=codec, lowres=lowres)
 
 def cli_patch(args):
     package = args.package

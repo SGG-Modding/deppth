@@ -118,5 +118,6 @@ For example, if the package was in the folder by itself its file path in-game wo
     -s or --source is the name of the folder in which to recursively search for images
     -t or --target is the name of the resulting folder to be packed by deppth2, must be in the form of a mod GUID (ModAuthor-ModName).
     -c or --codec is to specify the image codec to use for packing, default is RGBA, often used is BC7 because of max chunk size being 32MB.
-    -dp or --deppthpack (not used above) set to anything but "True" to disable automatic Deppth2 Packing.
-    -iH or --includehulls (not used above) set to anything but "False" to calculate hull points.
+    -sP or --skippack (not used above) set to skip automatic packing of images and Manifest.
+    -iH or --includehulls (not used above) set to calculate hull points.
+    -lR or --lowres downscales input (such as a 1080p package source) by a factor of 1.5 (which you can then use as a 720p package).
