@@ -51,7 +51,7 @@ def main():
     # Pack 3D textures
     hadespack3D_parser = subparsers.add_parser('hadespack-3d', help='Pack 3D model texures', aliases=['hpk-3d'])
     hadespack3D_parser.add_argument('-s', '--source', metavar='source', default='MyPackage', type=str, help='The directory to recursively search for images in, default is current folder')
-    hadespack3D_parser.add_argument('-t', '--target', metavar='target', default='ThunderstoreTeamName-MyPackage', help='Filenames created will start with this plus a number')
+    hadespack3D_parser.add_argument('-t', '--target', metavar='target', default='ThunderstoreTeamName-MyPackage', help='Output model .pkg path')
     hadespack3D_parser.add_argument('--mip-count', type=int, default=DEFAULT_GRANNY_MIP_COUNT, help='Number of mip levels to generate from each source PNG.')
     hadespack3D_parser.set_defaults(func=cli_hadespack_3d)
 

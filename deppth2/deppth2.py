@@ -7,7 +7,6 @@ import sys
 import fnmatch
 import subprocess
 import tempfile
-import re
 import shutil
 
 from importlib import resources
@@ -110,7 +109,6 @@ def pack(source_dir, package, *entries, subtextures=False, logger=lambda s: None
         continue
       logger(entry.name)
       manifest_entries.append(entry)
-  print(manifest_entries)
 
   with PackageWriter(target, compressor='lz4') as pkg_writer, PackageWriter(f'{target}_manifest') as manifest_writer:
     for manifest_entry in manifest_entries:
@@ -131,22 +129,8 @@ def pack(source_dir, package, *entries, subtextures=False, logger=lambda s: None
 def pack_3d(source_dir, package, logger=lambda s: None, codec='BC7', is3D=False, mip_count=DEFAULT_GRANNY_MIP_COUNT):
   curdir = os.getcwd()
   source = os.path.join(curdir, source_dir)
-  target = package
+  target = package or f'{Path(source).name}.pkg'
   basename = os.path.splitext(os.path.basename(target))[0]
-
-  print("Targetted dir:", target)
-  print("_PLUGIN.guid, basename:", basename)
-
-  # Regex check to make sure user inserts a mod guid type basename
-  regexpattern = r"^[a-z0-9]+(\w+[a-z0-9])?-\w+$"
-  if re.match(regexpattern, basename, flags=re.I|re.A):
-      pass
-  else:
-      print("Please provide a target with your mod guid, example ThunderstoreTeamName-Modname")
-      return
-
-  if len(target) == 0:
-    target = f'{os.path.basename(source)}.pkg'
 
   if mip_count < 1:
     raise ValueError('--mip-count must be positive')
@@ -166,7 +150,7 @@ def pack_3d(source_dir, package, logger=lambda s: None, codec='BC7', is3D=False,
         texture_entry.name = os.path.join(basename, texture_path.relative_to(source).with_suffix(""))
         texture_entry.import_file(dds_path)
         pkg_writer.write_entry(texture_entry)
-        print(texture_entry.name)
+        logger(texture_entry.name)
   finally:
     shutil.rmtree(temp_dir)
 
