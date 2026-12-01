@@ -15,7 +15,7 @@ from pathlib import Path
 from .sggpio import PackageWithManifestReader, PackageWithManifestWriter, PackageReader, PackageWriter
 from .entries import AtlasEntry, TextureEntry
 
-DEFUALT_GRANNY_MIP_COUNT = 6
+DEFAULT_GRANNY_MIP_COUNT = 6
 
 def list_contents(name, *patterns, logger=lambda s: None):
   with PackageWithManifestReader(name) as f:
@@ -128,7 +128,7 @@ def pack(source_dir, package, *entries, subtextures=False, logger=lambda s: None
       else:
         logger(f'Could not find atlas image for {entry_sheet_path}. Entry will be skipped.')
 
-def pack_3d(source_dir, package, logger=lambda s: None, codec='BC7', is3D=False):
+def pack_3d(source_dir, package, logger=lambda s: None, codec='BC7', is3D=False, mip_count=DEFAULT_GRANNY_MIP_COUNT):
   curdir = os.getcwd()
   source = os.path.join(curdir, source_dir)
   target = package
@@ -148,18 +148,21 @@ def pack_3d(source_dir, package, logger=lambda s: None, codec='BC7', is3D=False)
   if len(target) == 0:
     target = f'{os.path.basename(source)}.pkg'
 
+  if mip_count < 1:
+    raise ValueError('--mip-count must be positive')
+
   logger(f'Packing {source} to target package {target}')
   temp_dir = tempfile.mkdtemp()
   try:
     temp_dir_path = Path(temp_dir)
     
-    do_texconv(source, "BC7_UNORM", temp_dir, True)
+    do_texconv(source, "BC7_UNORM", temp_dir, True, mip_count)
 
     with PackageWriter(target, compressor='lz4') as pkg_writer:
       texture_paths = Path(source).rglob("*.png",  case_sensitive=False)
       for texture_path in texture_paths:
         dds_path = (temp_dir_path / texture_path.relative_to(source)).with_suffix(".DDS")
-        texture_entry = TextureEntry(mip_count=DEFUALT_GRANNY_MIP_COUNT)
+        texture_entry = TextureEntry(mip_count=mip_count)
         texture_entry.name = os.path.join(basename, texture_path.relative_to(source).with_suffix(""))
         texture_entry.import_file(dds_path)
         pkg_writer.write_entry(texture_entry)
@@ -248,10 +251,9 @@ def get_texconv_path():
   # Returns the absolute path to texconv.exe inside the package
   return str(resources.files("deppth2").joinpath("texconv/texconv.exe"))
 
-def do_texconv(source_dir, format, target_dir=None, is3D=False):
+def do_texconv(source_dir, format, target_dir=None, is3D=False, mip_count=1):
   texconv_exe = get_texconv_path()
   target_dir = target_dir or source_dir
-  mips = is3D and f"{DEFUALT_GRANNY_MIP_COUNT}" or "1"
   recursive_flag = is3D and "-r:keep" or "-r"
   subprocess.run([texconv_exe, recursive_flag, os.path.join(source_dir, "*.png"),
-                    "-f", format, "-y", "-m", mips, "-o", target_dir, "--ignore-srgb"])
+                    "-f", format, "-y", "-m", str(mip_count), "-o", target_dir, "--ignore-srgb"], check=is3D)

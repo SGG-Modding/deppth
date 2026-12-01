@@ -3,7 +3,7 @@ import os
 import argparse
 import sys
 
-from .deppth2 import list_contents, pack, pack_3d, patch, extract
+from .deppth2 import DEFAULT_GRANNY_MIP_COUNT, list_contents, pack, pack_3d, patch, extract
 from .texpacking import build_atlases_hades
 
 def main():
@@ -52,6 +52,7 @@ def main():
     hadespack3D_parser = subparsers.add_parser('hadespack-3d', help='Pack 3D model texures', aliases=['hpk-3d'])
     hadespack3D_parser.add_argument('-s', '--source', metavar='source', default='MyPackage', type=str, help='The directory to recursively search for images in, default is current folder')
     hadespack3D_parser.add_argument('-t', '--target', metavar='target', default='ThunderstoreTeamName-MyPackage', help='Filenames created will start with this plus a number')
+    hadespack3D_parser.add_argument('--mip-count', type=int, default=DEFAULT_GRANNY_MIP_COUNT, help='Number of mip levels to generate from each source PNG.')
     hadespack3D_parser.set_defaults(func=cli_hadespack_3d)
 
     args = parser.parse_args()
@@ -106,7 +107,7 @@ def cli_hadespack_3d(args):
     curdir = os.getcwd()
     source = os.path.join(curdir, args.source)
     target = args.target
-    pack_3d(source, target, logger=lambda s: print(s))
+    pack_3d(source, target, logger=lambda s: print(s), mip_count=args.mip_count)
 
 def cli_patch(args):
     package = args.package
