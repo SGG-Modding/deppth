@@ -245,6 +245,11 @@ class TextureEntry(XNBAssetEntryBase):
   These entries can be exported to and imported from various image formats,
   but doing so requires the pillow/PIL module.
   """
+
+  def __init__(self, *args, mip_count = 1, **kwargs):
+    super().__init__(*args, **kwargs)
+    self.mip_count = mip_count
+
   def extract(self, target, **kwargs):
     if 'subtextures' in kwargs and kwargs['subtextures']:
       include_mip = kwargs.get("include_mip", False)
@@ -358,7 +363,7 @@ class TextureEntry(XNBAssetEntryBase):
     dataio.write_int(28, 'little') # 28 = BC7
     dataio.write_int(width, 'little')
     dataio.write_int(height, 'little')
-    dataio.write_int(1, 'little')
+    dataio.write_int(self.mip_count, 'little')
     with open(path, 'rb') as f:
       f.read(148)  # DDS file header is 128 bytes
       imgbytes = f.read()
@@ -419,77 +424,6 @@ class TextureEntry(XNBAssetEntryBase):
   def _extraction_path(self, target):
     initial_path = os.path.join(target, 'textures', 'atlases', os.path.basename(self.name))
     return get_unique_export_path(initial_path)
-
-
-@entry('texture3d', b'\xAA')
-class Texture3DEntry(XNBAssetEntryBase):
-  """Represents a 3D Texture asset.
-
-  These entires represent encoded three-dimensional images. The data within
-  is essentially a stack of 2-d images -- you could imagine the data as voxels.
-  3-d modeling/rendering software generally assumes an image format consisting
-  of defined surfaces and shapes instead. It is therefore difficult to export
-  this type of asset to something useful, unlike it's 2D cousin.
-
-  For now, exporting and importing to anything other than .xnb or .entry is
-  unsupported.
-  """
-  def _extraction_path(self, target):
-    initial_path = os.path.join(target, 'textures', '3d', os.path.basename(self.name))
-    return get_unique_export_path(initial_path)
-
-@entry('grannytexture', b'\xAD')
-class GrannyTextureEntry(XNBAssetEntryBase):
-  """Represents a Granny Texture asset for texturing 3D models.
-
-  For now only importing is supported. Exporting is partially supported by the TextureEntry class.
-  """
-
-  @requires('PIL.Image')
-  def _import_image_data(self, path):
-    xnb_inner_data = self._create_inner_xnb_dds(path)
-
-    dataio = _BytesIO()
-
-    # Write the XNB 'magic' header
-    dataio.write(bytes('XNBw', 'ascii'))
-
-    # Write the XNB version number, which for now is always 6
-    dataio.write(b'\x06')
-
-    # Write a hard-coded 0 for flags
-    dataio.write(b'\x00')
-
-    # Write the file size (inner length plus 10 for the header)
-    dataio.write_int(len(xnb_inner_data) + 10, 'little')
-
-    # Write the payload
-    dataio.write(xnb_inner_data)
-
-    self.data = dataio.getvalue()
-    self.size = len(self.data)
-
-  @requires('PIL.Image')
-  def _create_inner_xnb_dds(self, path):
-    dataio = _BytesIO()
-    width, height = PIL.Image.open(path).size
-    dataio.write_int(28, 'little') # 28 = BC7
-    dataio.write_int(width, 'little')
-    dataio.write_int(height, 'little')
-    dataio.write_int(6, 'little')
-    with open(path, 'rb') as f:
-      f.read(148)  # DDS file header is 128 bytes
-      imgbytes = f.read()
-    dataio.write_int(len(imgbytes), 'little')
-    dataio.write(imgbytes)
-    return dataio.getvalue()
-
-  def import_file(self, path):
-    # If the user didn't give a supported image format, don't import here
-    if os.path.splitext(path)[1] not in ['.DDS']:
-      return super()._import(path)
-      
-    self._import_image_data(path)
 
 @entry('bink', b'\xBB')
 class BinkEntry(EntryBase):

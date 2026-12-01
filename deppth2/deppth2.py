@@ -13,7 +13,7 @@ import shutil
 from importlib import resources
 from pathlib import Path
 from .sggpio import PackageWithManifestReader, PackageWithManifestWriter, PackageReader, PackageWriter
-from .entries import AtlasEntry, TextureEntry, GrannyTextureEntry
+from .entries import AtlasEntry, TextureEntry
 
 def list_contents(name, *patterns, logger=lambda s: None):
   with PackageWithManifestReader(name) as f:
@@ -157,7 +157,7 @@ def pack_3d(source_dir, package, logger=lambda s: None, codec='BC7', is3D=False)
       texture_paths = Path(source).rglob("*.png",  case_sensitive=False)
       for texture_path in texture_paths:
         dds_path = (temp_dir_path / texture_path.relative_to(source)).with_suffix(".DDS")
-        texture_entry = GrannyTextureEntry()
+        texture_entry = TextureEntry(mip_count=6)
         texture_entry.name = os.path.join(basename, texture_path.relative_to(source).with_suffix(""))
         texture_entry.import_file(dds_path)
         pkg_writer.write_entry(texture_entry)
