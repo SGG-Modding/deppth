@@ -1,6 +1,6 @@
 """Top-level API exposure of package actions"""
 
-__version__ = "0.1.6.7"
+__version__ = "0.1.7.0"
 
 import os
 import sys

@@ -3,6 +3,8 @@ Decompress, Extract, and Pack for Pyre, Transistor, Hades and Hades 2.
 
 Deppth2 is a high-level I/O interface for package files in the games Transistor, Pyre, Hades and Hades 2. Deppth provides both command-line and programmer interfaces.
 
+The [Hades II Mod Wiki](https://sgg-modding.github.io/Hades2ModWiki/docs/creating-mods/texture-packages) has a set of guides on how to use deppth2 in the context of Hades II.
+
 ## Installation
 
 To install Deppth2, `pip install deppth2` or download the latest [wheel](https://github.com/SGG-Modding/deppth/releases) and `pip install` it. Then read the following instructions to install dependencies.
