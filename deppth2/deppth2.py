@@ -6,10 +6,14 @@ import os
 import sys
 import fnmatch
 import subprocess
+import tempfile
+import re
+import shutil
 
 from importlib import resources
+from pathlib import Path
 from .sggpio import PackageWithManifestReader, PackageWithManifestWriter, PackageReader, PackageWriter
-from .entries import AtlasEntry, TextureEntry
+from .entries import AtlasEntry, TextureEntry, GrannyTextureEntry
 
 def list_contents(name, *patterns, logger=lambda s: None):
   with PackageWithManifestReader(name) as f:
@@ -104,6 +108,7 @@ def pack(source_dir, package, *entries, subtextures=False, logger=lambda s: None
         continue
       logger(entry.name)
       manifest_entries.append(entry)
+  print(manifest_entries)
 
   with PackageWriter(target, compressor='lz4') as pkg_writer, PackageWriter(f'{target}_manifest') as manifest_writer:
     for manifest_entry in manifest_entries:
@@ -120,6 +125,45 @@ def pack(source_dir, package, *entries, subtextures=False, logger=lambda s: None
         pkg_writer.write_entry(texture_entry)
       else:
         logger(f'Could not find atlas image for {entry_sheet_path}. Entry will be skipped.')
+
+def pack_3d(source_dir, package, logger=lambda s: None, codec='BC7', is3D=False):
+  curdir = os.getcwd()
+  source = os.path.join(curdir, source_dir)
+  target = package
+  basename = os.path.splitext(os.path.basename(target))[0]
+
+  print("Targetted dir:", target)
+  print("_PLUGIN.guid, basename:", basename)
+
+  # Regex check to make sure user inserts a mod guid type basename
+  regexpattern = r"^[a-z0-9]+(\w+[a-z0-9])?-\w+$"
+  if re.match(regexpattern, basename, flags=re.I|re.A):
+      pass
+  else:
+      print("Please provide a target with your mod guid, example ThunderstoreTeamName-Modname")
+      return
+
+  if len(target) == 0:
+    target = f'{os.path.basename(source)}.pkg'
+
+  logger(f'Packing {source} to target package {target}')
+  temp_dir = tempfile.mkdtemp()
+  try:
+    temp_dir_path = Path(temp_dir)
+    
+    do_texconv(source, "BC7_UNORM", temp_dir, True)
+
+    with PackageWriter(target, compressor='lz4') as pkg_writer:
+      texture_paths = Path(source).rglob("*.png",  case_sensitive=False)
+      for texture_path in texture_paths:
+        dds_path = (temp_dir_path / texture_path.relative_to(source)).with_suffix(".DDS")
+        texture_entry = GrannyTextureEntry()
+        texture_entry.name = os.path.join(basename, texture_path.relative_to(source).with_suffix(""))
+        texture_entry.import_file(dds_path)
+        pkg_writer.write_entry(texture_entry)
+        print(texture_entry.name)
+  finally:
+    shutil.rmtree(temp_dir)
 
 def patch(name, *patches, logger=lambda s : None):
   # Rename existing package/manifest so we can edit in place
@@ -202,7 +246,10 @@ def get_texconv_path():
   # Returns the absolute path to texconv.exe inside the package
   return str(resources.files("deppth2").joinpath("texconv/texconv.exe"))
 
-def do_texconv(source_dir, format):
+def do_texconv(source_dir, format, target_dir=None, is3D=False):
   texconv_exe = get_texconv_path()
-  subprocess.run([texconv_exe, "-r", os.path.join(source_dir, "*.png"),
-                    "-f", format, "-y", "-m", "1", "-o", source_dir])
+  target_dir = target_dir or source_dir
+  mips = is3D and "6" or "1"
+  recursive_flag = is3D and "-r:keep" or "-r"
+  subprocess.run([texconv_exe, recursive_flag, os.path.join(source_dir, "*.png"),
+                    "-f", format, "-y", "-m", mips, "-o", target_dir, "--ignore-srgb"])

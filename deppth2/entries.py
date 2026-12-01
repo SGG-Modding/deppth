@@ -438,6 +438,58 @@ class Texture3DEntry(XNBAssetEntryBase):
     initial_path = os.path.join(target, 'textures', '3d', os.path.basename(self.name))
     return get_unique_export_path(initial_path)
 
+@entry('grannytexture', b'\xAD')
+class GrannyTextureEntry(XNBAssetEntryBase):
+  """Represents a Granny Texture asset for texturing 3D models.
+
+  For now only importing is supported. Exporting is partially supported by the TextureEntry class.
+  """
+
+  @requires('PIL.Image')
+  def _import_image_data(self, path):
+    xnb_inner_data = self._create_inner_xnb_dds(path)
+
+    dataio = _BytesIO()
+
+    # Write the XNB 'magic' header
+    dataio.write(bytes('XNBw', 'ascii'))
+
+    # Write the XNB version number, which for now is always 6
+    dataio.write(b'\x06')
+
+    # Write a hard-coded 0 for flags
+    dataio.write(b'\x00')
+
+    # Write the file size (inner length plus 10 for the header)
+    dataio.write_int(len(xnb_inner_data) + 10, 'little')
+
+    # Write the payload
+    dataio.write(xnb_inner_data)
+
+    self.data = dataio.getvalue()
+    self.size = len(self.data)
+
+  @requires('PIL.Image')
+  def _create_inner_xnb_dds(self, path):
+    dataio = _BytesIO()
+    width, height = PIL.Image.open(path).size
+    dataio.write_int(28, 'little') # 28 = BC7
+    dataio.write_int(width, 'little')
+    dataio.write_int(height, 'little')
+    dataio.write_int(6, 'little')
+    with open(path, 'rb') as f:
+      f.read(148)  # DDS file header is 128 bytes
+      imgbytes = f.read()
+    dataio.write_int(len(imgbytes), 'little')
+    dataio.write(imgbytes)
+    return dataio.getvalue()
+
+  def import_file(self, path):
+    # If the user didn't give a supported image format, don't import here
+    if os.path.splitext(path)[1] not in ['.DDS']:
+      return super()._import(path)
+      
+    self._import_image_data(path)
 
 @entry('bink', b'\xBB')
 class BinkEntry(EntryBase):
