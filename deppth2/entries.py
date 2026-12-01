@@ -245,6 +245,11 @@ class TextureEntry(XNBAssetEntryBase):
   These entries can be exported to and imported from various image formats,
   but doing so requires the pillow/PIL module.
   """
+
+  def __init__(self, *args, mip_count = 1, **kwargs):
+    super().__init__(*args, **kwargs)
+    self.mip_count = mip_count
+
   def extract(self, target, **kwargs):
     if 'subtextures' in kwargs and kwargs['subtextures']:
       include_mip = kwargs.get("include_mip", False)
@@ -358,7 +363,7 @@ class TextureEntry(XNBAssetEntryBase):
     dataio.write_int(28, 'little') # 28 = BC7
     dataio.write_int(width, 'little')
     dataio.write_int(height, 'little')
-    dataio.write_int(1, 'little')
+    dataio.write_int(self.mip_count, 'little')
     with open(path, 'rb') as f:
       f.read(148)  # DDS file header is 128 bytes
       imgbytes = f.read()
