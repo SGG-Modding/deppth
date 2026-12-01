@@ -425,6 +425,25 @@ class TextureEntry(XNBAssetEntryBase):
     initial_path = os.path.join(target, 'textures', 'atlases', os.path.basename(self.name))
     return get_unique_export_path(initial_path)
 
+
+@entry('texture3d', b'\xAA')
+class Texture3DEntry(XNBAssetEntryBase):
+  """Represents a 3D Texture asset.
+
+  These entires represent encoded three-dimensional images. The data within
+  is essentially a stack of 2-d images -- you could imagine the data as voxels.
+  3-d modeling/rendering software generally assumes an image format consisting
+  of defined surfaces and shapes instead. It is therefore difficult to export
+  this type of asset to something useful, unlike it's 2D cousin.
+
+  For now, exporting and importing to anything other than .xnb or .entry is
+  unsupported.
+  """
+  def _extraction_path(self, target):
+    initial_path = os.path.join(target, 'textures', '3d', os.path.basename(self.name))
+    return get_unique_export_path(initial_path)
+
+
 @entry('bink', b'\xBB')
 class BinkEntry(EntryBase):
   """Represents a Bink asset.
