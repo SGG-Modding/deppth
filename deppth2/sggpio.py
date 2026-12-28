@@ -580,7 +580,7 @@ def patch(name, *patches, logger=lambda s : None):
   )
   # Rename existing package/manifest so we can edit in place
   manifest_path = f'{name}_manifest'
-  if not os.path.exists(manifest_path):
+  if not os.path.isfile(manifest_path):
     raise FileNotFoundError(manifest_path)
   package_old_path = f'{name}.old'
   os.replace(name, package_old_path)
