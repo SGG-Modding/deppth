@@ -34,7 +34,7 @@ def main():
     pack_parser.set_defaults(func=cli_pack)
 
     # Patch parser
-    patch_parser = subparsers.add_parser('patch', help='Patch a package, replacing or adding entries from patches', aliases=['pt'])
+    patch_parser = subparsers.add_parser('patch', help='[DEPRECATED] Patch a package, replacing or adding entries from patches', aliases=['pt'])
     patch_parser.add_argument('package', metavar='package', type=str, help='The package to patch')
     patch_parser.add_argument('patches', metavar='patches', nargs='*', help='The patches to apply')
     patch_parser.set_defaults(func=cli_patch)
@@ -106,6 +106,7 @@ def cli_hadespack_3d(args):
     pack_3d(source, target, logger=lambda s: print(s), mip_count=args.mip_count)
 
 def cli_patch(args):
+    print("Warning: 'patch' is deprecated and will be removed in a future release.", file=sys.stderr)
     package = args.package
     patches = args.patches
     patch(package, *patches, logger=lambda s : print(s))

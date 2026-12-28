@@ -1,6 +1,7 @@
 import io
 import os
 import fnmatch
+import warnings
 
 from .compression import get_chunkprocessor, get_chunkprocessor_by_name, validate_compressor_name
 from .utils import IOExtensionMixin as _IOExtensionMixin, FileIO as _FileIO, BytesIO as _BytesIO
@@ -571,6 +572,12 @@ class PackageWithManifestWriter(PackageWriter):
     self.manifest.close()
 
 def patch(name, *patches, logger=lambda s : None):
+  """Deprecated: will be removed in a future release."""
+  warnings.warn(
+    'patch() is deprecated and will be removed in a future release.',
+    DeprecationWarning,
+    stacklevel=2,
+  )
   # Rename existing package/manifest so we can edit in place
   package_old_path = f'{name}.old'
   os.replace(name, package_old_path)

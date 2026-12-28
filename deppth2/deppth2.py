@@ -8,6 +8,7 @@ import fnmatch
 import subprocess
 import tempfile
 import shutil
+import warnings
 
 from importlib import resources
 from pathlib import Path
@@ -157,6 +158,12 @@ def pack_3d(source_dir, package, logger=lambda s: None, codec='BC7', is3D=False,
     shutil.rmtree(temp_dir)
 
 def patch(name, *patches, logger=lambda s : None):
+  """Deprecated: will be removed in a future release."""
+  warnings.warn(
+    'patch() is deprecated and will be removed in a future release.',
+    DeprecationWarning,
+    stacklevel=2,
+  )
   # Rename existing package/manifest so we can edit in place
   package_old_path = f'{name}.old'
   os.replace(name, package_old_path)
