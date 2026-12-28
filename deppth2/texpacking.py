@@ -64,6 +64,7 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
         None
     """
 
+    target_dir = os.path.normpath(target_dir)
     print("Targetted dir:", target_dir)
     basename = os.path.splitext(os.path.basename(target_dir))[0]
     print("_PLUGIN.guid, basename:", basename)
@@ -253,7 +254,7 @@ def find_files(source_dir):
         file_list.append(path)
     return file_list
 
-def transform_atlas(target_dir, basename, filename, namemap, hulls={}, source_dir='', manifest_paths=[], scaleRatioMap = {}, manifestHulls = []):
+def transform_atlas(target_dir, basename, filename, namemap, hulls={}, source_dir='', manifest_paths=[], scaleRatioMap = {}, manifestHulls = {}):
     atlas_stem = os.path.splitext(os.path.basename(filename))[0]
     with open(filename) as f:
         ptp_atlas = json.load(f)

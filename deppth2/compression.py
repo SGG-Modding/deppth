@@ -119,7 +119,10 @@ class _CompressedChunkProcessor(_ChunkProcessorBase):
     from the stream, then call decompress to decompress it if it is indeed compressed. 
     The decompress function should return a chunk of the correct size by padding it with 0-bytes.
     """
-    if stream.read(1) != b'\x00':
+    flag = stream.read(1)
+    if not flag:
+      raise EOFError("Unexpected EOF reading chunk flag")
+    if flag != b'\x00':
       # The chunk is compressed. Read it, then decompress it.
       compSize = stream.read_int()
       compressedData = stream.read(compSize)
@@ -146,7 +149,10 @@ class _CompressedChunkProcessor(_ChunkProcessorBase):
     Therefore, this function will read in that size, but then just seek past the
     actual chunk data.
     """
-    if stream.read(1) != b'\x00':
+    flag = stream.read(1)
+    if not flag:
+      raise EOFError("Unexpected EOF reading chunk flag")
+    if flag != b'\x00':
       # The chunk is compressed. Read the size, then seek past it.
       compSize = stream.read_int()
       stream.seek(compSize, os.SEEK_CUR)

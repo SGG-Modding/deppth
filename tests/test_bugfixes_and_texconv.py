@@ -14,7 +14,8 @@ from deppth2.sggpio import PackageReader
 from deppth2.texpacking import build_atlases_hades
 from deppth2.utils import BytesIO as ExtBytesIO
 
-PONYMENU_PKG = Path(r"G:\Documents\Git\PonyMenu\packages\PonyWarrior-PonyMenu.pkg")
+TEST_PKG_ENV = os.environ.get("DEPPTH2_TEST_PKG")
+TEST_PKG = Path(TEST_PKG_ENV) if TEST_PKG_ENV else None
 
 
 def _make_bc7_dx10_dds(width, height, payload):
@@ -55,8 +56,8 @@ class TestBugfixesAndTexconvHardening(unittest.TestCase):
 
     def test_find_atlas_image_falls_back_to_png_and_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertIsNone(d2._find_atlas_image(tmp, "Missing"))
-            self.assertIsNone(d2._find_atlas_image(os.path.join(tmp, "no_such_dir"), "Missing"))
+            os.mkdir(os.path.join(tmp, "DirOnly.dds"))
+            self.assertIsNone(d2._find_atlas_image(tmp, "DirOnly"))
             png_path = os.path.join(tmp, "OnlyPng.PNG")
             Path(png_path).write_bytes(b"png")
             self.assertEqual(d2._find_atlas_image(tmp, "onlypng"), png_path)
@@ -82,7 +83,7 @@ class TestBugfixesAndTexconvHardening(unittest.TestCase):
 
             out_pkg = os.path.join(tmp, "out.pkg")
             with mock.patch("PIL.Image.open") as mock_open:
-                mock_open.return_value.size = (4, 4)
+                mock_open.return_value.__enter__.return_value.size = (4, 4)
                 d2.pack(os.path.join(tmp, "src"), out_pkg)
 
             with PackageReader(out_pkg) as r:
@@ -120,15 +121,109 @@ class TestBugfixesAndTexconvHardening(unittest.TestCase):
             self.assertTrue(os.path.exists(f"{out_dir}.pkg"))
             self.assertTrue(os.path.exists(f"{out_dir}.pkg_manifest"))
 
-    @unittest.skipUnless(PONYMENU_PKG.exists(), "PonyWarrior-PonyMenu.pkg not found")
-    def test_ponymenu_ls_and_extract_subtextures_compat(self):
+    def test_compression_truncated_chunk_flag_raises_eof(self):
+        proc = _Lz4ChunkProcessor()
+        with self.assertRaises(EOFError):
+            proc.read_chunk(ExtBytesIO(b""), 4)
+        with self.assertRaises(EOFError):
+            proc.skip_chunk(ExtBytesIO(b""), 4)
+
+    def test_find_atlas_image_missing_and_skips_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(d2._find_atlas_image(tmp, "Missing"))
+            self.assertIsNone(d2._find_atlas_image(os.path.join(tmp, "no_such_dir"), "Missing"))
+            os.mkdir(os.path.join(tmp, "Atlas0.dds"))
+            png_path = os.path.join(tmp, "Atlas0.png")
+            Path(png_path).write_bytes(b"png")
+            self.assertEqual(d2._find_atlas_image(tmp, "Atlas0"), png_path)
+
+    def test_pack_subtextures_signature_and_restores_cwd_on_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src_dir = os.path.join(tmp, "textures")
+            target_dir = os.path.join(tmp, "out")
+            os.makedirs(src_dir)
+            PIL.Image.new("RGBA", (8, 8), (255, 0, 0, 255)).save(os.path.join(src_dir, "sprite.png"))
+
+            prev_cwd = os.getcwd()
+            try:
+                d2.pack_subtextures(src_dir, target_dir, "TestAtlas", width=64, height=64)
+                self.assertEqual(os.getcwd(), prev_cwd)
+                self.assertTrue(os.path.exists(os.path.join(target_dir, "manifest", "TestAtlas0.atlas.json")))
+
+                with mock.patch("deppth2.texpacking.transform_atlas", side_effect=RuntimeError("boom")):
+                    with self.assertRaises(RuntimeError):
+                        d2.pack_subtextures(src_dir, target_dir, "TestAtlas", width=64, height=64)
+                self.assertEqual(os.getcwd(), prev_cwd)
+            finally:
+                os.chdir(prev_cwd)
+
+    def test_hpk_trailing_separator_on_target_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src_dir = os.path.join(tmp, "images")
+            out_dir = os.path.join(tmp, "TrailingSepPkg")
+            os.makedirs(src_dir)
+            PIL.Image.new("RGBA", (8, 8), (0, 255, 0, 255)).save(os.path.join(src_dir, "icon.png"))
+
+            build_atlases_hades(src_dir, out_dir + os.sep, deppth2_pack=True, include_hulls=False, codec="RGBA")
+            self.assertTrue(os.path.exists(f"{out_dir}.pkg"))
+            self.assertTrue(os.path.exists(f"{out_dir}.pkg_manifest"))
+
+    def test_dds_import_validates_header_and_uses_context_manager(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            short_dds = os.path.join(tmp, "short.dds")
+            Path(short_dds).write_bytes(b"DDS " + b"\x00" * 10)
+            bad_magic_dds = os.path.join(tmp, "bad_magic.dds")
+            Path(bad_magic_dds).write_bytes(b"NOT!" + b"\x00" * 144)
+
+            entry = TextureEntry()
+            for bad_path in (short_dds, bad_magic_dds):
+                with mock.patch("PIL.Image.open") as mock_open:
+                    mock_open.return_value.__enter__.return_value.size = (4, 4)
+                    with self.assertRaises(ValueError):
+                        entry._create_inner_xnb_dds(bad_path)
+                    mock_open.return_value.__exit__.assert_called_once()
+
+    def test_entry_export_writes_subclass_type_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            atlas = AtlasEntry()
+            atlas.name = "bin/Win/Atlases/TestAtlas"
+            atlas.version = 4
+            atlas.isReference = True
+            atlas.referencedTextureName = atlas.name
+            atlas.subAtlases = []
+
+            entry_path = os.path.join(tmp, "test.entry")
+            atlas.export_file(entry_path)
+            self.assertEqual(Path(entry_path).read_bytes()[:1], AtlasEntry.typeCode)
+
+    def test_synthetic_pkg_ls_and_extract_subtextures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src_dir = os.path.join(tmp, "images")
+            out_dir = os.path.join(tmp, "SynthMod-Pack")
+            os.makedirs(src_dir)
+            PIL.Image.new("RGBA", (16, 16), (0, 128, 255, 255)).save(os.path.join(src_dir, "hero.png"))
+
+            build_atlases_hades(src_dir, out_dir, deppth2_pack=True, include_hulls=False, codec="RGBA")
+            pkg_path = f"{out_dir}.pkg"
+
+            lines = []
+            d2.list_contents(pkg_path, logger=lines.append)
+            self.assertTrue(any("hero" in line for line in lines))
+
+            ex_dir = os.path.join(tmp, "extracted")
+            d2.extract(pkg_path, ex_dir, subtextures=True)
+            pngs = list((Path(ex_dir) / "textures").rglob("*.png"))
+            self.assertEqual(len(pngs), 1)
+
+    @unittest.skipUnless(TEST_PKG and TEST_PKG.exists(), "DEPPTH2_TEST_PKG not set or missing")
+    def test_env_pkg_ls_and_extract_subtextures_compat(self):
         lines = []
-        d2.list_contents(str(PONYMENU_PKG), logger=lines.append)
+        d2.list_contents(str(TEST_PKG), logger=lines.append)
         self.assertGreater(len(lines), 0)
 
         with tempfile.TemporaryDirectory() as tmp:
-            ex_dir = os.path.join(tmp, "ponymenu")
-            d2.extract(str(PONYMENU_PKG), ex_dir, subtextures=True)
+            ex_dir = os.path.join(tmp, "envpkg")
+            d2.extract(str(TEST_PKG), ex_dir, subtextures=True)
             pngs = list((Path(ex_dir) / "textures").rglob("*.png"))
             self.assertGreater(len(pngs), 0)
 

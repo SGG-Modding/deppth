@@ -197,14 +197,17 @@ def _find_atlas_image(atlases_dir, entry_name):
   lower_name = entry_name.lower()
   png_match = None
   for filename in os.listdir(atlases_dir):
+    candidate = os.path.join(atlases_dir, filename)
+    if not os.path.isfile(candidate):
+      continue
     stem, ext = os.path.splitext(filename)
     if stem.lower() != lower_name:
       continue
     ext_lower = ext.lower()
     if ext_lower == '.dds':
-      return os.path.join(atlases_dir, filename)
+      return candidate
     elif ext_lower == '.png' and png_match is None:
-      png_match = os.path.join(atlases_dir, filename)
+      png_match = candidate
   return png_match
 
 def _load_manifest_entry(filename):
@@ -237,16 +240,18 @@ def pack_subtextures(source_dir, target_dir, basename, width=4096, height=4096, 
 
   # Switch working directory to where the textures and base atlases are
   wd = os.getcwd()
+  abs_target_dir = os.path.abspath(target_dir)
+  abs_source_dir = os.path.abspath(source_dir)
   os.chdir(tex_dir)
-
-  index = 0
-  target_dir = os.path.join('..','..','manifest')
-  while os.path.exists(f'{basename}{index}.json'):
-    transform_atlas(f'{basename}{index}.json', namemap, hulls, source_dir, target_dir)
-    index += 1
-
-  # Restore old working directory
-  os.chdir(wd)
+  try:
+    index = 0
+    while os.path.exists(f'{basename}{index}.json'):
+      json_path = f'{basename}{index}.json'
+      transform_atlas(abs_target_dir, basename, json_path, namemap, hulls, abs_source_dir)
+      index += 1
+  finally:
+    # Restore old working directory
+    os.chdir(wd)
 
 def get_texconv_path():
   # Returns the absolute path to texconv.exe inside the package

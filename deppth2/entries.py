@@ -163,7 +163,7 @@ class EntryBase(ABC):
       return False
 
     with _FileIO(path, 'wb') as f:
-      f.write(self._typeCode)     # Write the type code byte
+      f.write(getattr(self, 'typeCode', self._typeCode))     # Write the type code byte
       self.write_to(f)            # Then write byte data for the entry
     return True
 
@@ -359,13 +359,16 @@ class TextureEntry(XNBAssetEntryBase):
   @requires('PIL.Image')
   def _create_inner_xnb_dds(self, path):
     dataio = _BytesIO()
-    width, height = PIL.Image.open(path).size
+    with PIL.Image.open(path) as img:
+      width, height = img.size
     dataio.write_int(28, 'little') # 28 = BC7
     dataio.write_int(width, 'little')
     dataio.write_int(height, 'little')
     dataio.write_int(self.mip_count, 'little')
     with open(path, 'rb') as f:
-      f.read(148)  # DDS file header is 128 bytes
+      header = f.read(148)
+      if len(header) != 148 or header[:4] != b'DDS ':
+        raise ValueError(f'Invalid DDS header in {path}')
       imgbytes = f.read()
     dataio.write_int(len(imgbytes), 'little')
     dataio.write(imgbytes)
