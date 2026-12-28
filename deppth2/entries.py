@@ -181,10 +181,10 @@ def parse_dds_header(data):
 
 def build_dds_header(imgformat, width, height, mip_count=1):
     """Build a valid DDS header (148-byte DX10 for BC7, 128-byte legacy for others)."""
-    if width < 1 or height < 1:
+    if not (1 <= width < 0x80000000) or not (1 <= height < 0x80000000):
         raise ValueError(f'Invalid DDS dimensions: {width}x{height}')
-    if mip_count < 1:
-        raise ValueError(f'Invalid DDS mip count: {mip_count}')
+    if not (1 <= mip_count <= max(width, height).bit_length()):
+        raise ValueError(f'Invalid DDS mip count: {mip_count} for {width}x{height}')
     dw_flags = _DDSD_CAPS | _DDSD_HEIGHT | _DDSD_WIDTH | _DDSD_PIXELFORMAT
     dw_caps = _DDSCAPS_TEXTURE
     if mip_count > 1:
@@ -252,24 +252,30 @@ def _parse_xnb_v6_or_v5_header(data):
         raise NotImplementedError(f'Cannot export compressed XNB data. Flags: {flags}')
     dataio.read(4)  # file length
     if xnbversion == 5:
-        if dataio.tell() >= len(data):
-            raise ValueError('Truncated XNB v5 header')
-        num = dataio.read_7bit_encoded_int()
-        if num > len(data) - dataio.tell():
-            raise ValueError(f'Invalid XNB v5 type reader count: {num}')
-        for _ in range(num):
+        try:
             if dataio.tell() >= len(data):
-                raise ValueError('Truncated XNB v5 type reader entry')
-            dataio.read_string()
-            if len(data) - dataio.tell() < 4:
-                raise ValueError('Truncated XNB v5 type reader version')
-            dataio.read_int('little')
-        if dataio.tell() >= len(data):
-            raise ValueError('Truncated XNB v5 shared resource count')
-        dataio.read_7bit_encoded_int()
-        if dataio.tell() >= len(data):
-            raise ValueError('Truncated XNB v5 asset type index')
-        dataio.read_7bit_encoded_int()
+                raise ValueError('Truncated XNB v5 header')
+            num = dataio.read_7bit_encoded_int()
+            if num > len(data) - dataio.tell():
+                raise ValueError(f'Invalid XNB v5 type reader count: {num}')
+            for _ in range(num):
+                if dataio.tell() >= len(data):
+                    raise ValueError('Truncated XNB v5 type reader entry')
+                name_len = dataio.read_7bit_encoded_int()
+                if not (0 <= name_len <= len(data) - dataio.tell()):
+                    raise ValueError(f'Invalid XNB v5 type reader name length: {name_len}')
+                dataio.read(name_len)
+                if len(data) - dataio.tell() < 4:
+                    raise ValueError('Truncated XNB v5 type reader version')
+                dataio.read_int('little')
+            if dataio.tell() >= len(data):
+                raise ValueError('Truncated XNB v5 shared resource count')
+            dataio.read_7bit_encoded_int()
+            if dataio.tell() >= len(data):
+                raise ValueError('Truncated XNB v5 asset type index')
+            dataio.read_7bit_encoded_int()
+        except (TypeError, EOFError):
+            raise ValueError('Truncated XNB v5 header')
     return xnbversion, dataio
 
 def entry(typeName, typeCode):
@@ -655,7 +661,7 @@ class TextureEntry(XNBAssetEntryBase):
       if not (rel_lower == atlas_prefix or rel_lower.startswith(atlas_prefix + os.sep)):
         initial_path = os.path.join(target, 'textures', '3d', rel_path)
         return get_unique_export_path(initial_path)
-    initial_path = os.path.join(target, 'textures', 'atlases', os.path.basename(self.name))
+    initial_path = os.path.join(target, 'textures', 'atlases', os.path.basename(_safe_rel_path(self.name)))
     return get_unique_export_path(initial_path)
 
 

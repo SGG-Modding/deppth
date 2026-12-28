@@ -214,6 +214,14 @@ class TestDX10DDSRoundtrip(unittest.TestCase):
             build_dds_header(0, 4, 4, 0)
         with self.assertRaises(ValueError):
             build_dds_header(0, 0x40000000, 1, 1)  # pitch = 0x100000000 > uint32
+        with self.assertRaises(ValueError):
+            build_dds_header(0, 0x80000000, 4, 1)
+        with self.assertRaises(ValueError):
+            build_dds_header(0, 4, 0x80000000, 1)
+        with self.assertRaises(ValueError):
+            build_dds_header(0, 0x100000000, 4, 1)
+        with self.assertRaises(ValueError):
+            build_dds_header(0, 8, 8, 99)
 
     def test_xnb_header_and_payload_validation(self):
         # Short header
@@ -231,6 +239,17 @@ class TestDX10DDSRoundtrip(unittest.TestCase):
         # Excessive v5 type reader count
         with self.assertRaises(ValueError):
             _parse_xnb_v6_or_v5_header(b"XNBw\x05\x00\x0b\x00\x00\x00\x10")
+
+        # Truncated v5 7-bit varint (continuation bit set, EOF)
+        for bad_v5 in (
+            b"XNBw\x05\x00\x0b\x00\x00\x00\x80",                 # num varint truncated
+            b"XNBw\x05\x00\x0c\x00\x00\x00\x01\x80",             # reader name_len varint truncated
+            b"XNBw\x05\x00\x0c\x00\x00\x00\x01\x10ab",           # reader name_len exceeds remaining
+            b"XNBw\x05\x00\x11\x00\x00\x00\x01\x01a\x00\x00\x00\x00\x80",  # shared resource varint truncated
+            b"XNBw\x05\x00\x12\x00\x00\x00\x01\x01a\x00\x00\x00\x00\x00\x80",  # asset type index varint truncated
+        ):
+            with self.assertRaises(ValueError):
+                _parse_xnb_v6_or_v5_header(bad_v5)
 
         # Negative numbytes
         inner = ExtBytesIO()
@@ -280,6 +299,15 @@ class TestDX10DDSRoundtrip(unittest.TestCase):
                 os.path.join(tmp, "textures", "atlases", "foo"),
             )
 
+            # Traversal segments under temp\win\atlases\ must not escape textures\atlases\
+            atlases_dir = os.path.normpath(os.path.join(tmp, "textures", "atlases"))
+            for bad_name in (r"temp\win\atlases\..", r"temp\win\atlases\."):
+                e_trav = TextureEntry()
+                e_trav.name = bad_name
+                resolved = os.path.normpath(e_trav._extraction_path(tmp))
+                self.assertEqual(os.path.dirname(resolved), atlases_dir)
+                self.assertNotIn(os.path.basename(resolved), ("", ".", ".."))
+
     def test_dds_export_import_without_pillow(self):
         payload = bytes([10, 20, 30, 255] * 16)
         orig = TextureEntry()
@@ -302,6 +330,13 @@ class TestDX10DDSRoundtrip(unittest.TestCase):
                 with self.assertRaises(ImportError):
                     reimp.import_file(png_path)
 
+                # None sentinel in sys.modules must also raise ImportError
+                sys.modules["PIL.Image"] = None
+                with self.assertRaises(ImportError):
+                    orig.export_file(png_path)
+                with self.assertRaises(ImportError):
+                    reimp.import_file(png_path)
+
     def test_extract_subtextures_dds_notice(self):
         with tempfile.TemporaryDirectory() as tmp:
             pkg_path = os.path.join(tmp, "empty.pkg")
@@ -309,7 +344,8 @@ class TestDX10DDSRoundtrip(unittest.TestCase):
                 pass
             logs = []
             d2.extract(pkg_path, os.path.join(tmp, "out"), subtextures=True, export_dds=True, logger=logs.append)
-            self.assertTrue(any("--dds is ignored when extracting subtextures" in msg for msg in logs))
+            self.assertTrue(any("--subtextures flag ignored" in msg for msg in logs))
+            self.assertFalse(any("--dds is ignored when extracting subtextures" in msg for msg in logs))
 
 
 if __name__ == "__main__":
