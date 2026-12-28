@@ -235,6 +235,91 @@ class TestTexture3DLUTSupport(unittest.TestCase):
             self.assertIsInstance(import_entry(png_path), Texture3DEntry)
             self.assertIsInstance(import_entry(cube_path), Texture3DEntry)
 
+    def test_xnb_v5_truncated_fallback_and_huge_num(self):
+        # Truncated XNB v5 header (no type reader count) should fall back to .xnb in extract()
+        trunc_v5 = Texture3DEntry()
+        trunc_v5.name = "TruncV5LUT"
+        trunc_v5.data = b"XNBw\x05\x00\x0a\x00\x00\x00"
+        trunc_v5.size = len(trunc_v5.data)
+        with tempfile.TemporaryDirectory() as tmp:
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                trunc_v5.extract(tmp)
+            self.assertTrue((Path(tmp) / "textures" / "3d" / "TruncV5LUT.xnb").exists())
+            self.assertIn("falling back to .xnb", stderr.getvalue())
+
+        # Huge type reader count encoded as 7-bit int should fail fast with ValueError
+        huge_io = _BytesIO()
+        huge_io.write(b"XNBw\x05\x00\x0f\x00\x00\x00")
+        huge_io.write_7bit_encoded_int(999999999)
+        huge_v5 = Texture3DEntry()
+        huge_v5.data = huge_io.getvalue()
+        with self.assertRaises(ValueError):
+            huge_v5._parse_xnb_texture3d()
+
+    def test_round2_cube_strict_validation_and_bom(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Extra token on LUT_3D_SIZE
+            extra_tok = os.path.join(tmp, "extra_tok.cube")
+            Path(extra_tok).write_text("LUT_3D_SIZE 1 garbage\n0.0 0.0 0.0\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                Texture3DEntry().import_file(extra_tok)
+
+            # Unrecognized / garbage line
+            garbage = os.path.join(tmp, "garbage.cube")
+            Path(garbage).write_text("LUT_3D_SIZE 1\nGARBAGE LINE\n0.0 0.0 0.0\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                Texture3DEntry().import_file(garbage)
+
+            # Non-default DOMAIN_MIN / DOMAIN_MAX
+            bad_min = os.path.join(tmp, "bad_min.cube")
+            Path(bad_min).write_text("LUT_3D_SIZE 1\nDOMAIN_MIN 0.1 0.0 0.0\n0.0 0.0 0.0\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                Texture3DEntry().import_file(bad_min)
+
+            bad_max = os.path.join(tmp, "bad_max.cube")
+            Path(bad_max).write_text("LUT_3D_SIZE 1\nDOMAIN_MAX 1.0 2.0 1.0\n0.0 0.0 0.0\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                Texture3DEntry().import_file(bad_max)
+
+            # UTF-8 BOM valid file
+            bom_cube = os.path.join(tmp, "bom.cube")
+            Path(bom_cube).write_text(
+                "TITLE \"BOM Test\"\nLUT_3D_SIZE 1\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n0.0 0.5 1.0\n",
+                encoding="utf-8-sig",
+            )
+            e = Texture3DEntry()
+            e.import_file(bom_cube)
+            _, w, h, d, _ = e._parse_xnb_texture3d()
+            self.assertEqual((w, h, d), (1, 1, 1))
+
+    def test_round2_png_width_depth_type_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            png_path = os.path.join(tmp, "ok.lut.png")
+            PIL.Image.new("RGBA", (16, 4)).save(png_path)
+            for bad in (2.0, True, False):
+                with self.assertRaises(ValueError):
+                    Texture3DEntry().import_file(png_path, width=bad)
+                with self.assertRaises(ValueError):
+                    Texture3DEntry().import_file(png_path, depth=bad)
+
+    def test_round2_dotfile_cube_and_bare_xnb_export(self):
+        # import_entry('.cube') must dispatch to Texture3DEntry._import_cube, not raise NotImplementedError
+        with self.assertRaises(FileNotFoundError):
+            import_entry(".cube")
+
+        # export_file('bare.xnb') must succeed when dirname is empty
+        orig = _make_synthetic_lut(2)
+        old_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.chdir(tmp)
+                orig.export_file("bare.xnb")
+                self.assertTrue((Path(tmp) / "bare.xnb").exists())
+                self.assertEqual((Path(tmp) / "bare.xnb").read_bytes(), orig.data)
+            finally:
+                os.chdir(old_cwd)
+
     @unittest.skipUnless(FX_PKG.exists(), "Hades II Fx.pkg not found")
     def test_fx_texture3d_lut_roundtrip_png_and_cube(self):
         with PackageReader(str(FX_PKG)) as reader:

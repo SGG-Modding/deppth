@@ -77,12 +77,23 @@ def _parse_xnb_v6_or_v5_header(data):
         raise NotImplementedError(f'Cannot export compressed XNB data. Flags: {flags}')
     dataio.read(4)  # file length
     if xnbversion == 5:
-        num = dataio.read_7bit_encoded_int()
-        for _ in range(num):
-            dataio.read_string()
-            dataio.read_int('little')
-        dataio.read_7bit_encoded_int()
-        dataio.read_7bit_encoded_int()
+        try:
+            num = dataio.read_7bit_encoded_int()
+            if num < 0 or num > len(data) - dataio.tell():
+                raise ValueError(f'Invalid XNB v5 type reader count: {num}')
+            for _ in range(num):
+                name_len_raw = dataio.read(1)
+                if len(name_len_raw) != 1:
+                    raise EOFError()
+                name_len = name_len_raw[0]
+                if len(dataio.read(name_len)) != name_len:
+                    raise EOFError()
+                if len(dataio.read(4)) != 4:
+                    raise EOFError()
+            dataio.read_7bit_encoded_int()
+            dataio.read_7bit_encoded_int()
+        except (TypeError, EOFError):
+            raise ValueError('Truncated XNB v5 header')
     return xnbversion, dataio
 
 def entry(typeName, typeCode):
@@ -258,7 +269,7 @@ class XNBAssetEntryBase(EntryBase):
     if os.path.splitext(path)[1].lower() != '.xnb':
       return super()._export(path)
     
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
 
     with open(path, 'wb') as f:
       f.write(self.data)
@@ -578,9 +589,9 @@ class Texture3DEntry(XNBAssetEntryBase):
     with PIL.Image.open(path) as img:
       if img.width <= 0 or img.height <= 0:
         raise ValueError(f'Invalid LUT PNG dimensions: {img.width}x{img.height}')
-      if width is not None and width <= 0:
+      if width is not None and (not isinstance(width, int) or isinstance(width, bool) or width <= 0):
         raise ValueError(f'Invalid LUT slice width: {width}')
-      if depth is not None and depth <= 0:
+      if depth is not None and (not isinstance(depth, int) or isinstance(depth, bool) or depth <= 0):
         raise ValueError(f'Invalid LUT depth: {depth}')
       rgba = img.convert('RGBA')
       strip_w, height = rgba.size
@@ -602,21 +613,31 @@ class Texture3DEntry(XNBAssetEntryBase):
   def _import_cube(self, path):
     size = None
     voxels = bytearray()
-    with open(path, 'r', encoding='utf-8') as f:
+    with open(path, 'r', encoding='utf-8-sig') as f:
       for raw_line in f:
         line = raw_line.strip()
         if not line or line.startswith('#'):
           continue
         parts = line.split()
         key = parts[0].upper()
+        if key == 'TITLE':
+          continue
         if key == 'LUT_3D_SIZE':
-          if len(parts) < 2:
-            raise ValueError(f'Invalid .cube file {path}: LUT_3D_SIZE missing value')
+          if len(parts) != 2:
+            raise ValueError(f'Invalid .cube file {path}: LUT_3D_SIZE must have exactly 1 value')
           if size is not None:
             raise ValueError(f'Invalid .cube file {path}: duplicate LUT_3D_SIZE')
           size = int(parts[1])
           continue
-        if key in ('TITLE', 'DOMAIN_MIN', 'DOMAIN_MAX', 'LUT_1D_SIZE', 'LUT_1D_INPUT_RANGE', 'LUT_3D_INPUT_RANGE'):
+        if key in ('DOMAIN_MIN', 'DOMAIN_MAX'):
+          if len(parts) != 4:
+            raise ValueError(f'Invalid .cube file {path}: {key} must have exactly 3 values')
+          vals = tuple(float(v) for v in parts[1:])
+          if not all(math.isfinite(v) for v in vals):
+            raise ValueError(f'Invalid .cube file {path}: non-finite {key} value ({parts[1:]})')
+          expected_domain = (0.0, 0.0, 0.0) if key == 'DOMAIN_MIN' else (1.0, 1.0, 1.0)
+          if vals != expected_domain:
+            raise ValueError(f'Invalid .cube file {path}: unsupported {key} {vals} (expected {expected_domain})')
           continue
         if len(parts) == 3:
           r_f, g_f, b_f = float(parts[0]), float(parts[1]), float(parts[2])
@@ -626,6 +647,8 @@ class Texture3DEntry(XNBAssetEntryBase):
           g = max(0, min(255, round(g_f * 255.0)))
           b = max(0, min(255, round(b_f * 255.0)))
           voxels.extend((b, g, r, 255))
+        else:
+          raise ValueError(f'Invalid .cube file {path}: unrecognized line {line!r}')
     if size is None or size < 1:
       raise ValueError(f'Invalid .cube file {path}: missing LUT_3D_SIZE')
     expected = size * size * size * 4
@@ -635,11 +658,11 @@ class Texture3DEntry(XNBAssetEntryBase):
     return True
 
   def import_file(self, path, width=None, depth=None):
-    ext = os.path.splitext(path)[1].lower()
-    if ext == '.png':
+    path_lower = path.lower()
+    if path_lower.endswith('.png'):
       self._import_lut_png(path, width=width, depth=depth)
       return
-    elif ext == '.cube':
+    elif path_lower.endswith('.cube'):
       self._import_cube(path)
       return
     super().import_file(path)
