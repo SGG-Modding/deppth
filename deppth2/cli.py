@@ -23,6 +23,7 @@ def main():
     extract_parser.add_argument('-e', '--entries', nargs='*', metavar='entry', help='One or more entry names to extract')
     extract_parser.add_argument('-s', '--subtextures', action='store_true', default=False, help='Export subtextures instead of full atlases')
     extract_parser.add_argument('--include-mip', action='store_true', default=False, help='Include lower mip levels of textures if available. Only applicable for subtexture extraction')
+    extract_parser.add_argument('--dds', action='store_true', default=False, help='Export 2D textures as .dds files (preserving all mipmaps and original compression format)')
     extract_parser.set_defaults(func=cli_extract)
 
     # Pack parser
@@ -77,8 +78,9 @@ def cli_extract(args):
     entries = args.entries or []
     subtextures = args.subtextures
     include_mip = args.include_mip
+    export_dds = args.dds
 
-    extract(source, target, *entries, subtextures=subtextures, logger=lambda s: print(s), include_mip=include_mip)
+    extract(source, target, *entries, subtextures=subtextures, logger=lambda s: print(s), include_mip=include_mip, export_dds=export_dds)
 
 def cli_pack(args):
     curdir = os.getcwd()

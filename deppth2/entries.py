@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 import os
 import json
+import struct
 from .utils import requires, BytesIO as _BytesIO, FileIO as _FileIO
 
 try: import PIL.Image
@@ -39,6 +40,173 @@ def import_entry(filename):
     entry.import_file(filename)
     return entry
   return None
+
+# DDS header constants
+_DDS_MAGIC = b'DDS '
+_DDS_HEADER_SIZE = 124
+_DDS_DX10_HEADER_SIZE = 20
+_DDSD_CAPS = 0x1
+_DDSD_HEIGHT = 0x2
+_DDSD_WIDTH = 0x4
+_DDSD_PITCH = 0x8
+_DDSD_PIXELFORMAT = 0x1000
+_DDSD_MIPMAPCOUNT = 0x20000
+_DDSD_LINEARSIZE = 0x80000
+_DDSCAPS_COMPLEX = 0x8
+_DDSCAPS_TEXTURE = 0x1000
+_DDSCAPS_MIPMAP = 0x400000
+_DDPF_ALPHAPIXELS = 0x1
+_DDPF_ALPHA = 0x2
+_DDPF_FOURCC = 0x4
+_DDPF_RGB = 0x40
+_DDPF_LUMINANCE = 0x20000
+
+_DXGI_TO_XNB_FORMAT = {
+    49: 27,  # DXGI_FORMAT_R8G8_UNORM -> LA
+    65: 12,  # DXGI_FORMAT_A8_UNORM -> A8
+    77: 6,   # DXGI_FORMAT_BC3_UNORM -> BC3/DXT5
+    78: 6,   # DXGI_FORMAT_BC3_UNORM_SRGB -> BC3/DXT5
+    87: 0,   # DXGI_FORMAT_B8G8R8A8_UNORM -> BGRA
+    91: 0,   # DXGI_FORMAT_B8G8R8A8_UNORM_SRGB -> BGRA
+    98: 28,  # DXGI_FORMAT_BC7_UNORM -> BC7
+    99: 28,  # DXGI_FORMAT_BC7_UNORM_SRGB -> BC7
+}
+
+
+def _safe_rel_path(name):
+    """Normalize a package entry path into a safe relative path without traversal."""
+    parts = []
+    for part in name.replace('\\', '/').split('/'):
+        if not part or part in ('.', '..'):
+            continue
+        if ':' in part:
+            continue
+        parts.append(part)
+    return os.path.join(*parts) if parts else os.path.basename(name)
+
+
+def parse_dds_header(data):
+    """Parse a DDS file header (128-byte legacy or 148-byte DX10).
+
+    Returns (xnb_format, width, height, mip_count, header_size).
+    """
+    if len(data) < 4 + _DDS_HEADER_SIZE or data[:4] != _DDS_MAGIC:
+        raise ValueError('Invalid DDS header: missing DDS magic or truncated header')
+
+    dw_size, dw_flags, height, width, _pitch, _depth, mip_count = struct.unpack_from('<7I', data, 4)
+    if dw_size != _DDS_HEADER_SIZE:
+        raise ValueError(f'Invalid DDS header size: expected {_DDS_HEADER_SIZE}, got {dw_size}')
+
+    if not (dw_flags & _DDSD_MIPMAPCOUNT) or mip_count < 1:
+        mip_count = 1
+
+    pf_size, pf_flags, fourcc, rgb_bits, r_mask, g_mask, b_mask, a_mask = struct.unpack_from('<II4s5I', data, 76)
+    if pf_size != 32:
+        raise ValueError(f'Invalid DDS pixel format size: expected 32, got {pf_size}')
+
+    header_size = 4 + _DDS_HEADER_SIZE
+    xnb_format = None
+
+    if pf_flags & _DDPF_FOURCC:
+        if fourcc == b'DX10':
+            if len(data) < header_size + _DDS_DX10_HEADER_SIZE:
+                raise ValueError('Invalid DX10 DDS header: truncated DX10 extension')
+            dxgi_format = struct.unpack_from('<I', data, header_size)[0]
+            header_size += _DDS_DX10_HEADER_SIZE
+            xnb_format = _DXGI_TO_XNB_FORMAT.get(dxgi_format)
+            if xnb_format is None:
+                raise ValueError(f'Unsupported DXGI format in DDS: {dxgi_format}')
+        elif fourcc == b'DXT5':
+            xnb_format = 6
+        else:
+            raise ValueError(f'Unsupported DDS FourCC: {fourcc!r}')
+    elif (pf_flags & _DDPF_RGB) and rgb_bits == 32:
+        if r_mask == 0x00FF0000 and g_mask == 0x0000FF00 and b_mask == 0x000000FF and a_mask == 0xFF000000:
+            xnb_format = 0
+        else:
+            raise ValueError(f'Unsupported 32-bit DDS RGB masks: R={r_mask:#x} G={g_mask:#x} B={b_mask:#x} A={a_mask:#x}')
+    elif (pf_flags & _DDPF_ALPHA) and rgb_bits == 8:
+        xnb_format = 12
+    elif (pf_flags & _DDPF_LUMINANCE) and (pf_flags & _DDPF_ALPHAPIXELS) and rgb_bits == 16:
+        xnb_format = 27
+    else:
+        raise ValueError(f'Unsupported DDS pixel format: flags={pf_flags:#x}, bits={rgb_bits}')
+
+    return xnb_format, width, height, mip_count, header_size
+
+
+def build_dds_header(imgformat, width, height, mip_count=1):
+    """Build a valid DDS header (148-byte DX10 for BC7, 128-byte legacy for others)."""
+    mip_count = max(1, mip_count)
+    dw_flags = _DDSD_CAPS | _DDSD_HEIGHT | _DDSD_WIDTH | _DDSD_PIXELFORMAT
+    dw_caps = _DDSCAPS_TEXTURE
+    if mip_count > 1:
+        dw_flags |= _DDSD_MIPMAPCOUNT
+        dw_caps |= _DDSCAPS_COMPLEX | _DDSCAPS_MIPMAP
+
+    dx10_ext = b''
+    if imgformat == 28:  # BC7_UNORM
+        dw_flags |= _DDSD_LINEARSIZE
+        pitch_or_linear = max(1, (width + 3) // 4) * max(1, (height + 3) // 4) * 16
+        pf = struct.pack('<II4s5I', 32, _DDPF_FOURCC, b'DX10', 0, 0, 0, 0, 0)
+        dx10_ext = struct.pack('<5I', 98, 3, 0, 1, 0)  # DXGI_FORMAT_BC7_UNORM, TEXTURE2D
+    elif imgformat == 6:  # BC3/DXT5
+        dw_flags |= _DDSD_LINEARSIZE
+        pitch_or_linear = max(1, (width + 3) // 4) * max(1, (height + 3) // 4) * 16
+        pf = struct.pack('<II4s5I', 32, _DDPF_FOURCC, b'DXT5', 0, 0, 0, 0, 0)
+    elif imgformat == 0:  # BGRA
+        dw_flags |= _DDSD_PITCH
+        pitch_or_linear = width * 4
+        pf = struct.pack('<II4s5I', 32, _DDPF_RGB | _DDPF_ALPHAPIXELS, b'\x00\x00\x00\x00', 32,
+                         0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000)
+    elif imgformat == 12:  # A8
+        dw_flags |= _DDSD_PITCH
+        pitch_or_linear = width
+        pf = struct.pack('<II4s5I', 32, _DDPF_ALPHA, b'\x00\x00\x00\x00', 8,
+                         0, 0, 0, 0xFF)
+    elif imgformat == 27:  # LA
+        dw_flags |= _DDSD_PITCH
+        pitch_or_linear = width * 2
+        pf = struct.pack('<II4s5I', 32, _DDPF_LUMINANCE | _DDPF_ALPHAPIXELS, b'\x00\x00\x00\x00', 16,
+                         0x00FF, 0, 0, 0xFF00)
+    else:
+        raise ValueError(f'Unsupported XNB surface format for DDS export: {imgformat}')
+
+    header = struct.pack('<7I', _DDS_HEADER_SIZE, dw_flags, height, width, pitch_or_linear, 0, mip_count)
+    reserved1 = b'\x00' * 44
+    caps = struct.pack('<5I', dw_caps, 0, 0, 0, 0)
+    return _DDS_MAGIC + header + reserved1 + pf + caps + dx10_ext
+
+
+def _build_xnb_v6(inner_data):
+    dataio = _BytesIO()
+    dataio.write(b'XNBw')
+    dataio.write(b'\x06')
+    dataio.write(b'\x00')
+    dataio.write_int(len(inner_data) + 10, 'little')
+    dataio.write(inner_data)
+    return dataio.getvalue()
+
+
+def _parse_xnb_v6_or_v5_header(data):
+    """Parse XNB header and return (xnbversion, dataio_positioned_at_payload_header)."""
+    dataio = _BytesIO(data)
+    dataio.seek(4)
+    xnbversion = ord(dataio.read(1))
+    if xnbversion not in (5, 6):
+        raise ValueError(f'Invalid XNB Version: {xnbversion}')
+    flags = dataio.read(1)
+    if flags != b'\x00':
+        raise NotImplementedError(f'Cannot export compressed XNB data. Flags: {flags}')
+    dataio.read(4)  # file length
+    if xnbversion == 5:
+        num = dataio.read_7bit_encoded_int()
+        for _ in range(num):
+            dataio.read_string()
+            dataio.read_int('little')
+        dataio.read_7bit_encoded_int()
+        dataio.read_7bit_encoded_int()
+    return xnbversion, dataio
 
 def entry(typeName, typeCode):
   """Decorates a subclass of EntryBase to register its name and byte code.
@@ -251,57 +419,55 @@ class TextureEntry(XNBAssetEntryBase):
     self.mip_count = mip_count
 
   def extract(self, target, **kwargs):
-    if 'subtextures' in kwargs and kwargs['subtextures']:
+    if kwargs.get('subtextures', False):
       include_mip = kwargs.get("include_mip", False)
       self._export_subtextures(os.path.join(target, 'textures'), include_mip)
     else:
-      os.makedirs(os.path.join(target, 'textures', 'atlases'), exist_ok=True)
-      self._export(self._extraction_path(target) + '.png')
+      export_dds = kwargs.get('export_dds', False)
+      ext = '.dds' if export_dds else '.png'
+      out_base = self._extraction_path(target)
+      os.makedirs(os.path.dirname(out_base), exist_ok=True)
+      self._export(out_base + ext)
 
   @requires('PIL.Image')
   def _export(self, path):
+    ext = os.path.splitext(path)[1].lower()
+    if ext == '.dds':
+      return self._export_dds(path)
     # If the user didn't ask for a supported image format, then don't export
-    if os.path.splitext(path)[1] not in ['.png', '.jpg', '.bmp']:
+    if ext not in ['.png', '.jpg', '.bmp']:
       return super()._export(path)
 
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
     self._get_image().save(path)
+    return True
+
+  def _parse_xnb_texture2d(self):
+    _, dataio = _parse_xnb_v6_or_v5_header(self.data)
+    imgformat = dataio.read_int('little')
+    width = dataio.read_int('little')
+    height = dataio.read_int('little')
+    mip_count = dataio.read_int('little')
+    numbytes = dataio.read_int('little')
+    imgbytes = dataio.read(numbytes)
+    return imgformat, width, height, mip_count, imgbytes
+
+  def _export_dds(self, path):
+    imgformat, width, height, mip_count, imgbytes = self._parse_xnb_texture2d()
+    self.imgsize = (width, height)
+    self.mip_count = mip_count
+    header = build_dds_header(imgformat, width, height, mip_count)
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    with open(path, 'wb') as f:
+      f.write(header)
+      f.write(imgbytes)
     return True
 
   @requires('PIL.Image')
   def _get_image(self):
-    dataio = _BytesIO(self.data)
-
-    # The first four bytes should be b'XNBw'
-    dataio.seek(4)
-    
-    # The next byte is the XNB Version number, which should be 5 or 6
-    xnbversion = ord(dataio.read(1))
-    if not xnbversion in [5, 6]:
-      raise ValueError(f'Invalid XNB Version: {xnbversion}')
-    
-    # The next byte represents some flags, which we ignore, possibly at our peril. 
-    # If the flags aren't 0, bail. The data could be compressed
-    flags = dataio.read(1)
-    if flags != b'\x00':
-      raise NotImplementedError(f'Cannot export compressed XNB data. Flags: {flags}')
-    
-    # The next four bytes are the file length, but we don't actually use this right now
-    dataio.read(4)
-
-    # For version 5 XNB's, there's some extra nonsense we can just skip past
-    if (xnbversion == 5):
-      num = dataio.read_7bit_encoded_int()
-      for _ in range(0, num):
-        dataio.read_string()
-        dataio.read_int('little')
-      dataio.read_7bit_encoded_int()
-      dataio.read_7bit_encoded_int()
-
-    imgformat = dataio.read_int('little')
-    self.imgsize = (dataio.read_int('little'), dataio.read_int('little'))
-    dataio.read_int('little')  # mip level, it should always be 1
-    numbytes = dataio.read_int('little')
-    imgbytes = dataio.read(numbytes)
+    imgformat, width, height, mip_count, imgbytes = self._parse_xnb_texture2d()
+    self.imgsize = (width, height)
+    self.mip_count = mip_count
     if imgformat == 0:
       image = PIL.Image.frombytes('RGBA', self.imgsize, imgbytes, 'raw', 'BGRA')
     elif imgformat == 6:
@@ -318,30 +484,13 @@ class TextureEntry(XNBAssetEntryBase):
   
   @requires('PIL.Image')
   def _import_image_data(self, path):
-    if os.path.splitext(path)[1] == '.DDS':
+    if os.path.splitext(path)[1].lower() == '.dds':
       xnb_inner_data = self._create_inner_xnb_dds(path)
     else:
       image = PIL.Image.open(path)
       xnb_inner_data = self._create_inner_xnb(image)
 
-    dataio = _BytesIO()
-
-    # Write the XNB 'magic' header
-    dataio.write(bytes('XNBw', 'ascii'))
-
-    # Write the XNB version number, which for now is always 6
-    dataio.write(b'\x06')
-
-    # Write a hard-coded 0 for flags
-    dataio.write(b'\x00')
-
-    # Write the file size (inner length plus 10 for the header)
-    dataio.write_int(len(xnb_inner_data) + 10, 'little')
-
-    # Write the payload
-    dataio.write(xnb_inner_data)
-
-    self.data = dataio.getvalue()
+    self.data = _build_xnb_v6(xnb_inner_data)
     self.size = len(self.data)
   
   @requires('PIL.Image')
@@ -356,24 +505,24 @@ class TextureEntry(XNBAssetEntryBase):
     dataio.write(imgbytes)
     return dataio.getvalue()
 
-  @requires('PIL.Image')
   def _create_inner_xnb_dds(self, path):
+    with open(path, 'rb') as f:
+      raw = f.read()
+    xnb_format, width, height, mip_count, header_size = parse_dds_header(raw)
+    imgbytes = raw[header_size:]
+    self.mip_count = mip_count
     dataio = _BytesIO()
-    width, height = PIL.Image.open(path).size
-    dataio.write_int(28, 'little') # 28 = BC7
+    dataio.write_int(xnb_format, 'little')
     dataio.write_int(width, 'little')
     dataio.write_int(height, 'little')
-    dataio.write_int(self.mip_count, 'little')
-    with open(path, 'rb') as f:
-      f.read(148)  # DDS file header is 128 bytes
-      imgbytes = f.read()
+    dataio.write_int(mip_count, 'little')
     dataio.write_int(len(imgbytes), 'little')
     dataio.write(imgbytes)
     return dataio.getvalue()
 
   def import_file(self, path):
     # If the user didn't give a supported image format, don't import here
-    if os.path.splitext(path)[1] not in ['.png', '.jpg', '.bmp', '.DDS']:
+    if os.path.splitext(path)[1].lower() not in ['.png', '.jpg', '.bmp', '.dds']:
       return super()._import(path)
       
     self._import_image_data(path)
@@ -422,6 +571,11 @@ class TextureEntry(XNBAssetEntryBase):
     return canvas
 
   def _extraction_path(self, target):
+    if self.manifest_entry is None and ('\\' in self.name or '/' in self.name):
+      rel_path = _safe_rel_path(self.name)
+      if not rel_path.lower().startswith(os.path.join('temp', 'win', 'atlases').lower()):
+        initial_path = os.path.join(target, 'textures', '3d', rel_path)
+        return get_unique_export_path(initial_path)
     initial_path = os.path.join(target, 'textures', 'atlases', os.path.basename(self.name))
     return get_unique_export_path(initial_path)
 
