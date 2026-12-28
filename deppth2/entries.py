@@ -80,12 +80,11 @@ def _parse_xnb_v6_or_v5_header(data):
         try:
             num = dataio.read_7bit_encoded_int()
             if num < 0 or num > len(data) - dataio.tell():
-                raise ValueError(f'Invalid XNB v5 type reader count: {num}')
+                raise ValueError('Invalid XNB v5 type reader count')
             for _ in range(num):
-                name_len_raw = dataio.read(1)
-                if len(name_len_raw) != 1:
+                name_len = dataio.read_7bit_encoded_int()
+                if name_len < 0 or name_len > len(data) - dataio.tell():
                     raise EOFError()
-                name_len = name_len_raw[0]
                 if len(dataio.read(name_len)) != name_len:
                     raise EOFError()
                 if len(dataio.read(4)) != 4:
@@ -266,7 +265,7 @@ class XNBAssetEntryBase(EntryBase):
     self._export(self._extraction_path(target) + '.xnb')
 
   def _export(self, path):
-    if os.path.splitext(path)[1].lower() != '.xnb':
+    if not path.lower().endswith('.xnb'):
       return super()._export(path)
     
     os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
@@ -277,7 +276,7 @@ class XNBAssetEntryBase(EntryBase):
     return True
 
   def _import(self, path):
-    if os.path.splitext(path)[1].lower() != '.xnb':
+    if not path.lower().endswith('.xnb'):
       return super()._import(path)
 
     with open(path, 'rb') as f:
@@ -543,7 +542,7 @@ class Texture3DEntry(XNBAssetEntryBase):
       slice_img = PIL.Image.frombytes('RGBA', (width, height), imgbytes[offset:offset + slice_bytes_len], 'raw', 'BGRA')
       strip.paste(slice_img, (z * width, 0))
     os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
-    strip.save(path)
+    strip.save(path, format='PNG')
     return True
 
   def _export_cube(self, path):
@@ -566,10 +565,10 @@ class Texture3DEntry(XNBAssetEntryBase):
     return True
 
   def _export(self, path):
-    ext = os.path.splitext(path)[1].lower()
-    if ext == '.png':
+    path_lower = path.lower()
+    if path_lower.endswith('.png'):
       return self._export_lut_png(path)
-    elif ext == '.cube':
+    elif path_lower.endswith('.cube'):
       return self._export_cube(path)
     return super()._export(path)
 
@@ -653,7 +652,7 @@ class Texture3DEntry(XNBAssetEntryBase):
       raise ValueError(f'Invalid .cube file {path}: missing LUT_3D_SIZE')
     expected = size * size * size * 4
     if len(voxels) != expected:
-      raise ValueError(f'Invalid .cube file {path}: expected {size**3} RGB triples, got {len(voxels) // 4}')
+      raise ValueError(f'Invalid .cube file {path}: RGB triple count does not match LUT_3D_SIZE^3 (got {len(voxels) // 4})')
     self._build_texture3d_xnb(size, size, size, bytes(voxels))
     return True
 

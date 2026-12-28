@@ -320,6 +320,54 @@ class TestTexture3DLUTSupport(unittest.TestCase):
             finally:
                 os.chdir(old_cwd)
 
+    def test_round3_xnb_v5_long_reader_name(self):
+        # XNB v5 with 148-byte assembly-qualified reader name encoded with 7-bit length
+        reader_name = "Microsoft.Xna.Framework.Content.Texture3DReader, " + ("A" * 99)
+        self.assertEqual(len(reader_name), 148)
+        v5_io = _BytesIO()
+        v5_io.write(b"XNBw\x05\x00")
+        v5_io.write_int(0, 'little')  # placeholder file length
+        v5_io.write_7bit_encoded_int(1)  # 1 type reader
+        v5_io.write_string_7b(reader_name)
+        v5_io.write_int(0, 'little')  # reader version
+        v5_io.write_7bit_encoded_int(0)  # shared resource count
+        v5_io.write_7bit_encoded_int(1)  # primary asset reader index
+        # Minimal 1x1x1 BGRA Texture3D payload
+        v5_io.write_int(0, 'little')  # surface format BGRA
+        v5_io.write_int(1, 'little')  # width
+        v5_io.write_int(1, 'little')  # height
+        v5_io.write_int(1, 'little')  # depth
+        v5_io.write_int(4, 'little')  # numbytes
+        v5_io.write(b"\x10\x20\x30\xff")
+        e = Texture3DEntry()
+        e.data = v5_io.getvalue()
+        fmt, w, h, d, imgbytes = e._parse_xnb_texture3d()
+        self.assertEqual((fmt, w, h, d), (0, 1, 1, 1))
+        self.assertEqual(imgbytes, b"\x10\x20\x30\xff")
+
+    def test_round3_dotfile_export_import(self):
+        orig = _make_synthetic_lut(2)
+        with tempfile.TemporaryDirectory() as tmp:
+            for ext in (".xnb", ".cube", ".png"):
+                path = os.path.join(tmp, ext)
+                orig.export_file(path)
+                self.assertTrue(os.path.exists(path), f"Expected dotfile {ext} export to exist")
+                reimp = Texture3DEntry()
+                reimp.import_file(path)
+                self.assertEqual(reimp.data, orig.data, f"Dotfile {ext} round-trip mismatch")
+
+    def test_round3_huge_varint_no_int_max_str_digits(self):
+        # 5000-byte 0xff varint exceeds Python's int_max_str_digits if formatted into ValueError
+        huge_io = _BytesIO()
+        huge_io.write(b"XNBw\x05\x00\x00\x00\x00\x00")
+        huge_io.write(b"\xff" * 5000)
+        huge_io.write(b"\x01")
+        e = Texture3DEntry()
+        e.data = huge_io.getvalue()
+        with self.assertRaises(ValueError) as ctx:
+            e._parse_xnb_texture3d()
+        self.assertEqual(str(ctx.exception), "Invalid XNB v5 type reader count")
+
     @unittest.skipUnless(FX_PKG.exists(), "Hades II Fx.pkg not found")
     def test_fx_texture3d_lut_roundtrip_png_and_cube(self):
         with PackageReader(str(FX_PKG)) as reader:
