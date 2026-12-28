@@ -53,6 +53,32 @@ class TestTexture3DLUTSupport(unittest.TestCase):
             reimp_cube.import_file(cube_path)
             self.assertEqual(reimp_cube.data, orig.data)
 
+    def test_extract_default_lut_format_is_png(self):
+        orig = _make_synthetic_lut(4)
+        with tempfile.TemporaryDirectory() as tmp:
+            orig.extract(tmp)
+            default_png = Path(tmp) / "textures" / "3d" / "TestLUT.lut.png"
+            self.assertTrue(default_png.exists(), "Expected default extract() to write .lut.png")
+            reimp_png = Texture3DEntry()
+            reimp_png.import_file(str(default_png))
+            self.assertEqual(reimp_png.data, orig.data)
+
+            cube_dir = os.path.join(tmp, "cube_out")
+            orig.extract(cube_dir, lut_format="cube")
+            cube_path = Path(cube_dir) / "textures" / "3d" / "TestLUT.cube"
+            self.assertTrue(cube_path.exists(), "Expected extract(lut_format='cube') to write .cube")
+            reimp_cube = Texture3DEntry()
+            reimp_cube.import_file(str(cube_path))
+            self.assertEqual(reimp_cube.data, orig.data)
+
+            xnb_dir = os.path.join(tmp, "xnb_out")
+            orig.extract(xnb_dir, lut_format="xnb")
+            xnb_path = Path(xnb_dir) / "textures" / "3d" / "TestLUT.xnb"
+            self.assertTrue(xnb_path.exists(), "Expected extract(lut_format='xnb') to write .xnb")
+            reimp_xnb = Texture3DEntry()
+            reimp_xnb.import_file(str(xnb_path))
+            self.assertEqual(reimp_xnb.data, orig.data)
+
     def test_invalid_inputs_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             # Non-cubic .cube export

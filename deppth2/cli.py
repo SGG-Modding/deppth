@@ -23,7 +23,7 @@ def main():
     extract_parser.add_argument('-e', '--entries', nargs='*', metavar='entry', help='One or more entry names to extract')
     extract_parser.add_argument('-s', '--subtextures', action='store_true', default=False, help='Export subtextures instead of full atlases')
     extract_parser.add_argument('--include-mip', action='store_true', default=False, help='Include lower mip levels of textures if available. Only applicable for subtexture extraction')
-    extract_parser.add_argument('--lut-format', choices=['xnb', 'png', 'cube'], default='xnb', help='Export format for Texture3D (0xAA) LUT entries (default: xnb)')
+    extract_parser.add_argument('--lut-format', choices=['xnb', 'png', 'cube'], default='png', help='Export format for Texture3D (0xAA) LUT entries (default: png)')
     extract_parser.set_defaults(func=cli_extract)
 
     # Pack parser

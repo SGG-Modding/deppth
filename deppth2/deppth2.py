@@ -30,7 +30,7 @@ def list_contents(name, *patterns, logger=lambda s: None):
           subname = subatlas['name']
           logger(f'  {subname}')
 
-def extract(package, target_dir, *entries, subtextures=False, logger=lambda s: None, include_mip=False, lut_format='xnb'):
+def extract(package, target_dir, *entries, subtextures=False, logger=lambda s: None, include_mip=False, lut_format='png'):
   includes = []
 
   if len(target_dir) == 0:

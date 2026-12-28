@@ -466,7 +466,7 @@ class Texture3DEntry(XNBAssetEntryBase):
   ((W*D) x H), or Adobe .cube 3D LUT text files.
   """
   def extract(self, target, **kwargs):
-    lut_format = kwargs.get('lut_format', 'xnb').lower()
+    lut_format = kwargs.get('lut_format', 'png').lower()
     if lut_format == 'png':
       ext = '.lut.png'
     elif lut_format == 'cube':
