@@ -39,6 +39,9 @@ def extract(package, target_dir, *entries, subtextures=False, logger=lambda s: N
   if subtextures and not include_mip:
     logger('Ignoring extraction of lower mip level sub textures.')
 
+  if subtextures and export_dds:
+    logger('--dds is ignored when extracting subtextures')
+
   os.makedirs(target_dir, exist_ok=True)
   with PackageWithManifestReader(package) as f:
     if f.manifest is None and subtextures:
