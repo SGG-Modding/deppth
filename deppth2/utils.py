@@ -9,7 +9,7 @@ def requires(*moduleNames):
     def wrapper(*args, **kwargs):
       allModules = True
       for moduleName in moduleNames:
-        if not moduleName in sys.modules:
+        if sys.modules.get(moduleName) is None:
           allModules = False
       if allModules:
         result = fn(*args, **kwargs)
