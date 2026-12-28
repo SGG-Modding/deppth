@@ -34,7 +34,7 @@ def main():
     pack_parser.set_defaults(func=cli_pack)
 
     # Patch parser
-    patch_parser = subparsers.add_parser('patch', help='[DEPRECATED] Patch a package, replacing or adding entries from patches', aliases=['pt'])
+    patch_parser = subparsers.add_parser('patch', help='[DEPRECATED] Patch a package, replacing or adding entries from patches', description='[DEPRECATED] Patch a package, replacing or adding entries from patches', aliases=['pt'])
     patch_parser.add_argument('package', metavar='package', type=str, help='The package to patch')
     patch_parser.add_argument('patches', metavar='patches', nargs='*', help='The patches to apply')
     patch_parser.set_defaults(func=cli_patch)

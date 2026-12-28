@@ -1,5 +1,7 @@
 import io
+import os
 import sys
+import tempfile
 import unittest
 import warnings
 from contextlib import redirect_stderr, redirect_stdout
@@ -45,6 +47,32 @@ class TestDeprecatePatch(unittest.TestCase):
                 cli.main()
         self.assertEqual(ctx.exception.code, 0)
         self.assertIn("DEPRECATED", stdout.getvalue())
+
+    def test_cli_patch_subcommand_help_marks_deprecated(self):
+        for cmd in (["deppth2", "patch", "--help"], ["deppth2", "pt", "--help"]):
+            with self.subTest(cmd=cmd):
+                stdout = io.StringIO()
+                with mock.patch.object(sys, "argv", cmd), redirect_stdout(stdout):
+                    with self.assertRaises(SystemExit) as ctx:
+                        cli.main()
+                self.assertEqual(ctx.exception.code, 0)
+                self.assertIn("[DEPRECATED]", stdout.getvalue())
+
+    def test_manifestless_patch_leaves_pkg_intact(self):
+        for patch_fn in (d2.patch, sggpio.patch):
+            with self.subTest(patch_fn=patch_fn.__module__):
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    pkg_path = os.path.join(tmpdir, "sample.pkg")
+                    with open(pkg_path, "wb") as f:
+                        f.write(b"original")
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore", DeprecationWarning)
+                        with self.assertRaises(FileNotFoundError):
+                            patch_fn(pkg_path)
+                    self.assertTrue(os.path.exists(pkg_path))
+                    self.assertFalse(os.path.exists(f"{pkg_path}.old"))
+                    with open(pkg_path, "rb") as f:
+                        self.assertEqual(f.read(), b"original")
 
 
 if __name__ == "__main__":
