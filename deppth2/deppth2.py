@@ -30,7 +30,7 @@ def list_contents(name, *patterns, logger=lambda s: None):
           subname = subatlas['name']
           logger(f'  {subname}')
 
-def extract(package, target_dir, *entries, subtextures=False, logger=lambda s: None, include_mip=False):
+def extract(package, target_dir, *entries, subtextures=False, logger=lambda s: None, include_mip=False, lut_format='xnb'):
   includes = []
 
   if len(target_dir) == 0:
@@ -54,7 +54,7 @@ def extract(package, target_dir, *entries, subtextures=False, logger=lambda s: N
       if subtextures and entry.manifest_entry is None:
         allow_subtextures = False
         logger(f'No atlas for subtextures found. Subtextures for this entry will not be extracted.')
-      entry.extract(target_dir, subtextures=allow_subtextures, include_mip=include_mip)
+      entry.extract(target_dir, subtextures=allow_subtextures, include_mip=include_mip, lut_format=lut_format)
 
     if not f.manifest is None:
       for entry in f.manifest.values():
@@ -62,7 +62,7 @@ def extract(package, target_dir, *entries, subtextures=False, logger=lambda s: N
           continue
 
         logger(f'Extracting manifest entry {entry.name}')
-        entry.extract(target_dir, subtextures=subtextures, includes=includes, include_mip=include_mip)
+        entry.extract(target_dir, subtextures=subtextures, includes=includes, include_mip=include_mip, lut_format=lut_format)
 
     if len(includes) > 0:
       include_dir = os.path.join(target_dir, 'manifest')

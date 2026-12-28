@@ -40,6 +40,37 @@ def import_entry(filename):
     return entry
   return None
 
+
+def _build_xnb_v6(inner_data):
+    dataio = _BytesIO()
+    dataio.write(b'XNBw')
+    dataio.write(b'\x06')
+    dataio.write(b'\x00')
+    dataio.write_int(len(inner_data) + 10, 'little')
+    dataio.write(inner_data)
+    return dataio.getvalue()
+
+
+def _parse_xnb_v6_or_v5_header(data):
+    """Parse XNB header and return (xnbversion, dataio_positioned_at_payload_header)."""
+    dataio = _BytesIO(data)
+    dataio.seek(4)
+    xnbversion = ord(dataio.read(1))
+    if xnbversion not in (5, 6):
+        raise ValueError(f'Invalid XNB Version: {xnbversion}')
+    flags = dataio.read(1)
+    if flags != b'\x00':
+        raise NotImplementedError(f'Cannot export compressed XNB data. Flags: {flags}')
+    dataio.read(4)  # file length
+    if xnbversion == 5:
+        num = dataio.read_7bit_encoded_int()
+        for _ in range(num):
+            dataio.read_string()
+            dataio.read_int('little')
+        dataio.read_7bit_encoded_int()
+        dataio.read_7bit_encoded_int()
+    return xnbversion, dataio
+
 def entry(typeName, typeCode):
   """Decorates a subclass of EntryBase to register its name and byte code.
   
@@ -428,17 +459,146 @@ class TextureEntry(XNBAssetEntryBase):
 
 @entry('texture3d', b'\xAA')
 class Texture3DEntry(XNBAssetEntryBase):
-  """Represents a 3D Texture asset.
+  """Represents a 3D Texture asset (e.g., color-grading LUTs).
 
-  These entires represent encoded three-dimensional images. The data within
-  is essentially a stack of 2-d images -- you could imagine the data as voxels.
-  3-d modeling/rendering software generally assumes an image format consisting
-  of defined surfaces and shapes instead. It is therefore difficult to export
-  this type of asset to something useful, unlike it's 2D cousin.
-
-  For now, exporting and importing to anything other than .xnb or .entry is
-  unsupported.
+  Hades II stores 32x32x32 and 16x16x16 BGRA XNB v6 Texture3D LUTs in Fx.pkg.
+  Supports exporting/importing as raw .xnb/.entry, horizontal strip RGBA PNG
+  ((W*D) x H), or Adobe .cube 3D LUT text files.
   """
+  def extract(self, target, **kwargs):
+    lut_format = kwargs.get('lut_format', 'xnb').lower()
+    if lut_format == 'png':
+      ext = '.lut.png'
+    elif lut_format == 'cube':
+      ext = '.cube'
+    else:
+      ext = '.xnb'
+    self._export(self._extraction_path(target) + ext)
+
+  def _parse_xnb_texture3d(self):
+    _, dataio = _parse_xnb_v6_or_v5_header(self.data)
+    imgformat = dataio.read_int('little')
+    width = dataio.read_int('little')
+    height = dataio.read_int('little')
+    depth = dataio.read_int('little')
+    numbytes = dataio.read_int('little')
+    imgbytes = dataio.read(numbytes)
+    if imgformat != 0:
+      raise NotImplementedError(f'Unsupported Texture3D surface format: {imgformat} (only BGRA format 0 is supported)')
+    expected = width * height * depth * 4
+    if len(imgbytes) != expected:
+      raise ValueError(f'Texture3D payload size mismatch: expected {expected}, got {len(imgbytes)}')
+    return imgformat, width, height, depth, imgbytes
+
+  @requires('PIL.Image')
+  def _export_lut_png(self, path):
+    _, width, height, depth, imgbytes = self._parse_xnb_texture3d()
+    strip = PIL.Image.new('RGBA', (width * depth, height))
+    slice_bytes_len = width * height * 4
+    for z in range(depth):
+      offset = z * slice_bytes_len
+      slice_img = PIL.Image.frombytes('RGBA', (width, height), imgbytes[offset:offset + slice_bytes_len], 'raw', 'BGRA')
+      strip.paste(slice_img, (z * width, 0))
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    strip.save(path)
+    return True
+
+  def _export_cube(self, path):
+    _, width, height, depth, imgbytes = self._parse_xnb_texture3d()
+    if not (width == height == depth):
+      raise ValueError(f'.cube export requires a cubic LUT, got {width}x{height}x{depth}')
+    lines = [
+      '# Exported by deppth2',
+      f'TITLE "{os.path.basename(self.name)}"',
+      f'LUT_3D_SIZE {width}',
+      'DOMAIN_MIN 0.0 0.0 0.0',
+      'DOMAIN_MAX 1.0 1.0 1.0',
+    ]
+    for i in range(0, len(imgbytes), 4):
+      b, g, r, _a = imgbytes[i], imgbytes[i + 1], imgbytes[i + 2], imgbytes[i + 3]
+      lines.append(f'{r / 255.0:.6f} {g / 255.0:.6f} {b / 255.0:.6f}')
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as f:
+      f.write('\n'.join(lines) + '\n')
+    return True
+
+  def _export(self, path):
+    ext = os.path.splitext(path)[1].lower()
+    if ext == '.png':
+      return self._export_lut_png(path)
+    elif ext == '.cube':
+      return self._export_cube(path)
+    return super()._export(path)
+
+  def _build_texture3d_xnb(self, width, height, depth, imgbytes):
+    inner = _BytesIO()
+    inner.write_int(0, 'little')  # BGRA
+    inner.write_int(width, 'little')
+    inner.write_int(height, 'little')
+    inner.write_int(depth, 'little')
+    inner.write_int(len(imgbytes), 'little')
+    inner.write(imgbytes)
+    self.data = _build_xnb_v6(inner.getvalue())
+    self.size = len(self.data)
+
+  @requires('PIL.Image')
+  def _import_lut_png(self, path, width=None, depth=None):
+    with PIL.Image.open(path) as img:
+      rgba = img.convert('RGBA')
+      strip_w, height = rgba.size
+      if width is None:
+        width = height
+      if depth is None:
+        if strip_w % width != 0 or strip_w < width:
+          raise ValueError(f'LUT strip width {strip_w} is not a positive multiple of slice width {width}')
+        depth = strip_w // width
+      if strip_w != width * depth:
+        raise ValueError(f'LUT strip width {strip_w} does not match width*depth ({width}*{depth})')
+      chunks = []
+      for z in range(depth):
+        slice_img = rgba.crop((z * width, 0, (z + 1) * width, height))
+        chunks.append(slice_img.tobytes('raw', 'BGRA', 0, 1))
+    self._build_texture3d_xnb(width, height, depth, b''.join(chunks))
+    return True
+
+  def _import_cube(self, path):
+    size = None
+    voxels = bytearray()
+    with open(path, 'r', encoding='utf-8') as f:
+      for raw_line in f:
+        line = raw_line.strip()
+        if not line or line.startswith('#'):
+          continue
+        parts = line.split()
+        key = parts[0].upper()
+        if key == 'LUT_3D_SIZE':
+          size = int(parts[1])
+          continue
+        if key in ('TITLE', 'DOMAIN_MIN', 'DOMAIN_MAX', 'LUT_1D_SIZE', 'LUT_1D_INPUT_RANGE', 'LUT_3D_INPUT_RANGE'):
+          continue
+        if len(parts) == 3:
+          r = max(0, min(255, round(float(parts[0]) * 255.0)))
+          g = max(0, min(255, round(float(parts[1]) * 255.0)))
+          b = max(0, min(255, round(float(parts[2]) * 255.0)))
+          voxels.extend((b, g, r, 255))
+    if size is None or size < 1:
+      raise ValueError(f'Invalid .cube file {path}: missing LUT_3D_SIZE')
+    expected = size * size * size * 4
+    if len(voxels) != expected:
+      raise ValueError(f'Invalid .cube file {path}: expected {size**3} RGB triples, got {len(voxels) // 4}')
+    self._build_texture3d_xnb(size, size, size, bytes(voxels))
+    return True
+
+  def import_file(self, path, width=None, depth=None):
+    ext = os.path.splitext(path)[1].lower()
+    if ext == '.png':
+      self._import_lut_png(path, width=width, depth=depth)
+      return
+    elif ext == '.cube':
+      self._import_cube(path)
+      return
+    super().import_file(path)
+
   def _extraction_path(self, target):
     initial_path = os.path.join(target, 'textures', '3d', os.path.basename(self.name))
     return get_unique_export_path(initial_path)
