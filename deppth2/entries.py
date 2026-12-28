@@ -116,7 +116,7 @@ class EntryBase(ABC):
 
   def entry_type(self):
     """Returns the type of entry this is as a human-readable string."""
-    return self._typeName
+    return getattr(self, 'typeName', self._typeName)
 
   def export_file(self, path):
     """Exports this entry to a file.
@@ -318,7 +318,7 @@ class TextureEntry(XNBAssetEntryBase):
   
   @requires('PIL.Image')
   def _import_image_data(self, path):
-    if os.path.splitext(path)[1] == '.DDS':
+    if os.path.splitext(path)[1].lower() == '.dds':
       xnb_inner_data = self._create_inner_xnb_dds(path)
     else:
       image = PIL.Image.open(path)
@@ -373,7 +373,7 @@ class TextureEntry(XNBAssetEntryBase):
 
   def import_file(self, path):
     # If the user didn't give a supported image format, don't import here
-    if os.path.splitext(path)[1] not in ['.png', '.jpg', '.bmp', '.DDS']:
+    if os.path.splitext(path)[1].lower() not in ['.png', '.jpg', '.bmp', '.dds']:
       return super()._import(path)
       
     self._import_image_data(path)

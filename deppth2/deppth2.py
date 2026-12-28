@@ -110,13 +110,12 @@ def pack(source_dir, package, *entries, subtextures=False, logger=lambda s: None
       logger(entry.name)
       manifest_entries.append(entry)
 
+  atlases_dir = os.path.join(source, 'textures', 'atlases')
   with PackageWriter(target, compressor='lz4') as pkg_writer, PackageWriter(f'{target}_manifest') as manifest_writer:
     for manifest_entry in manifest_entries:
       entry_name = os.path.basename(manifest_entry.name)
-      entry_sheet_path = os.path.join(source, 'textures', 'atlases', f'{entry_name}.DDS')
-      if not os.path.exists(entry_sheet_path):
-        entry_sheet_path = os.path.join(source, 'textures', 'atlases', f'{entry_name}.png')
-      if os.path.exists(entry_sheet_path):
+      entry_sheet_path = _find_atlas_image(atlases_dir, entry_name)
+      if entry_sheet_path is not None:
         logger(f'Packing {entry_sheet_path}')
         manifest_writer.write_entry(manifest_entry)
         texture_entry = TextureEntry()
@@ -124,7 +123,7 @@ def pack(source_dir, package, *entries, subtextures=False, logger=lambda s: None
         texture_entry.import_file(entry_sheet_path)
         pkg_writer.write_entry(texture_entry)
       else:
-        logger(f'Could not find atlas image for {entry_sheet_path}. Entry will be skipped.')
+        logger(f'Could not find atlas image for {os.path.join(atlases_dir, entry_name)}. Entry will be skipped.')
 
 def pack_3d(source_dir, package, logger=lambda s: None, codec='BC7', is3D=False, mip_count=DEFAULT_GRANNY_MIP_COUNT):
   curdir = os.getcwd()
@@ -192,6 +191,22 @@ def patch(name, *patches, logger=lambda s : None):
   os.remove(package_old_path)
   os.remove(manifest_old_path)
 
+def _find_atlas_image(atlases_dir, entry_name):
+  if not os.path.isdir(atlases_dir):
+    return None
+  lower_name = entry_name.lower()
+  png_match = None
+  for filename in os.listdir(atlases_dir):
+    stem, ext = os.path.splitext(filename)
+    if stem.lower() != lower_name:
+      continue
+    ext_lower = ext.lower()
+    if ext_lower == '.dds':
+      return os.path.join(atlases_dir, filename)
+    elif ext_lower == '.png' and png_match is None:
+      png_match = os.path.join(atlases_dir, filename)
+  return png_match
+
 def _load_manifest_entry(filename):
   if filename.endswith(".atlas.json"):
     entry = AtlasEntry()
@@ -242,4 +257,4 @@ def do_texconv(source_dir, format, target_dir=None, is3D=False, mip_count=1):
   target_dir = target_dir or source_dir
   recursive_flag = is3D and "-r:keep" or "-r"
   subprocess.run([texconv_exe, recursive_flag, os.path.join(source_dir, "*.png"),
-                    "-f", format, "-y", "-m", str(mip_count), "-o", target_dir, "--ignore-srgb"], check=is3D)
+                    "-f", format, "-y", "-m", str(mip_count), "-o", target_dir, "--ignore-srgb"], check=True)
