@@ -236,12 +236,12 @@ def pack_subtextures(source_dir, target_dir, basename, width=4096, height=4096, 
   os.makedirs(tex_dir, exist_ok=True)
   os.makedirs(atlas_dir, exist_ok=True)
 
-  hulls, namemap = build_atlases(source_dir, tex_dir, basename, (width, height), include_hulls=include_hulls)
+  abs_source_dir = os.path.abspath(source_dir)
+  abs_target_dir = os.path.abspath(target_dir)
+  hulls, namemap = build_atlases(abs_source_dir, tex_dir, basename, (width, height), include_hulls=include_hulls)
 
   # Switch working directory to where the textures and base atlases are
   wd = os.getcwd()
-  abs_target_dir = os.path.abspath(target_dir)
-  abs_source_dir = os.path.abspath(source_dir)
   os.chdir(tex_dir)
   try:
     index = 0

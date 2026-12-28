@@ -124,12 +124,22 @@ class _CompressedChunkProcessor(_ChunkProcessorBase):
       raise EOFError("Unexpected EOF reading chunk flag")
     if flag != b'\x00':
       # The chunk is compressed. Read it, then decompress it.
-      compSize = stream.read_int()
+      comp_size_bytes = stream.read(4)
+      if len(comp_size_bytes) != 4:
+        raise EOFError("Unexpected EOF reading chunk size")
+      compSize = int.from_bytes(comp_size_bytes, 'big', signed=True)
+      if compSize < 0:
+        raise ValueError(f"Invalid negative compressed chunk size: {compSize}")
       compressedData = stream.read(compSize)
+      if len(compressedData) != compSize:
+        raise EOFError("Unexpected EOF reading compressed chunk data")
       return self.decompress(compressedData, chunk_size)
     else:
       # The chunk is not compressed. Just read it.
-      return stream.read(chunk_size)
+      data = stream.read(chunk_size)
+      if len(data) != chunk_size:
+        raise EOFError("Unexpected EOF reading uncompressed chunk data")
+      return data
 
   def write_chunk(self, stream, chunk):
     """Writes a chunk of data to the stream.
@@ -154,7 +164,12 @@ class _CompressedChunkProcessor(_ChunkProcessorBase):
       raise EOFError("Unexpected EOF reading chunk flag")
     if flag != b'\x00':
       # The chunk is compressed. Read the size, then seek past it.
-      compSize = stream.read_int()
+      comp_size_bytes = stream.read(4)
+      if len(comp_size_bytes) != 4:
+        raise EOFError("Unexpected EOF reading chunk size")
+      compSize = int.from_bytes(comp_size_bytes, 'big', signed=True)
+      if compSize < 0:
+        raise ValueError(f"Invalid negative compressed chunk size: {compSize}")
       stream.seek(compSize, os.SEEK_CUR)
     else:
       # The chunk is not compressed. Just seek past it.

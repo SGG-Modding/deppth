@@ -24,7 +24,7 @@ def build_atlases(source_dir, target_dir, basename, size, include_hulls=False):
             hulls[filename.name] = get_hull_points(filename)
         else:
             hulls[filename.name] = []
-            namemap[filename.name] = str(filename)
+        namemap[filename.name] = str(filename)
 
     # Perfom the packing. This will create the spritesheets and primitive atlases, which we'll need to turn to usable ones
     packer = PyTexturePacker.Packer.create(max_width=size[0], max_height=size[1], bg_color=0x00000000, atlas_format='json',

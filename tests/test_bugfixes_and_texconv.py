@@ -1,3 +1,4 @@
+import json
 import os
 import struct
 import tempfile
@@ -127,6 +128,48 @@ class TestBugfixesAndTexconvHardening(unittest.TestCase):
             proc.read_chunk(ExtBytesIO(b""), 4)
         with self.assertRaises(EOFError):
             proc.skip_chunk(ExtBytesIO(b""), 4)
+
+    def test_compression_truncated_size_and_payload_raise_eof(self):
+        proc = _Lz4ChunkProcessor()
+        for raw in (b"\x01", b"\x01\x02\x03"):
+            with self.assertRaises(EOFError):
+                proc.read_chunk(ExtBytesIO(raw), 4)
+            with self.assertRaises(EOFError):
+                proc.skip_chunk(ExtBytesIO(raw), 4)
+        with self.assertRaises(EOFError):
+            proc.read_chunk(ExtBytesIO(b"\x00ab"), 4)
+        with self.assertRaises(EOFError):
+            proc.read_chunk(ExtBytesIO(b"\x01" + struct.pack(">i", 10) + b"ab"), 4)
+        with self.assertRaises(ValueError):
+            proc.read_chunk(ExtBytesIO(b"\x01" + struct.pack(">i", -1)), 4)
+        with self.assertRaises(ValueError):
+            proc.skip_chunk(ExtBytesIO(b"\x01" + struct.pack(">i", -1)), 4)
+
+    def test_pack_subtextures_relative_dirs_and_include_hulls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "src_rel"))
+            PIL.Image.new("RGBA", (8, 8), (255, 0, 0, 255)).save(
+                os.path.join(tmp, "src_rel", "sprite.png")
+            )
+
+            prev_cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                d2.pack_subtextures("src_rel", "out_rel", "TestAtlas", width=64, height=64)
+                atlas_path = os.path.join("out_rel", "manifest", "TestAtlas0.atlas.json")
+                with open(atlas_path, "r", encoding="utf-8") as f:
+                    atlas = json.load(f)
+                self.assertEqual(atlas["subAtlases"][0]["name"], os.path.join("TestAtlas", "sprite"))
+
+                d2.pack_subtextures(
+                    "src_rel", "out_hulls", "TestAtlas", width=64, height=64, include_hulls=True
+                )
+                hull_atlas_path = os.path.join("out_hulls", "manifest", "TestAtlas0.atlas.json")
+                with open(hull_atlas_path, "r", encoding="utf-8") as f:
+                    hull_atlas = json.load(f)
+                self.assertEqual(hull_atlas["subAtlases"][0]["name"], os.path.join("TestAtlas", "sprite"))
+            finally:
+                os.chdir(prev_cwd)
 
     def test_find_atlas_image_missing_and_skips_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
