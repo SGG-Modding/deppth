@@ -41,6 +41,8 @@ I can then distribute Launch_patch.pkg and Launch_patch.pkg_manifest. To apply t
 
     deppth2 pt Launch.pkg Launch_patch.pkg
 
+> **[DEPRECATED]** The `patch` (`pt`) command is deprecated and will be removed in a future release.
+
 This will replace any entries in the package with any matching entries in the patches and append any new entries in the patches. More than one patch can be applied at a time (later ones take precedence if there are conflicts).
 
 To **extract** every subtexture instead of packed atlases use the `-s` or `--subtextures` flag.
@@ -56,7 +58,7 @@ The Deppth2 module exposes functions that perform the actions described above, p
     list(name, *patterns, logger=lambda  s: None)
     extract(package, target_dir, *entries, subtextures=False, logger=lambda  s: None, include_mip=False)
     pack(source_dir, package, *entries, logger=lambda  s: None)
-    patch(name, *patches, logger=lambda  s : None)
+    patch(name, *patches, logger=lambda  s : None)  # [DEPRECATED] Will be removed in a future release.
 ```
 
 The logger kwarg allows for customization of output of these functions -- for example, you may want to write to a file instead of print to screen.
