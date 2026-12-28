@@ -1,12 +1,15 @@
+import io
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
 import PIL.Image
 
-from deppth2.entries import Texture3DEntry
+from deppth2.entries import Texture3DEntry, import_entry, _build_xnb_v6
 from deppth2.sggpio import PackageReader
+from deppth2.utils import BytesIO as _BytesIO
 
 FX_PKG = Path(r"H:\SteamLibrary\steamapps\common\Hades II\Content\Packages\1080p\Fx.pkg")
 
@@ -105,6 +108,132 @@ class TestTexture3DLUTSupport(unittest.TestCase):
             PIL.Image.new("RGBA", (10, 4)).save(bad_png)
             with self.assertRaises(ValueError):
                 Texture3DEntry().import_file(bad_png)
+
+    def test_extract_fallback_and_lut_format_validation(self):
+        valid = _make_synthetic_lut(4)
+        valid.name = "ValidLUT"
+
+        bad_fmt = Texture3DEntry()
+        bad_fmt.name = "NonBgraLUT"
+        inner = _BytesIO()
+        inner.write_int(6, 'little')  # non-BGRA
+        inner.write_int(4, 'little')
+        inner.write_int(4, 'little')
+        inner.write_int(4, 'little')
+        inner.write_int(16, 'little')
+        inner.write(b'\x00' * 16)
+        bad_fmt.data = _build_xnb_v6(inner.getvalue())
+        bad_fmt.size = len(bad_fmt.data)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                bad_fmt.extract(tmp)
+                valid.extract(tmp)
+            self.assertTrue((Path(tmp) / "textures" / "3d" / "NonBgraLUT.xnb").exists())
+            self.assertTrue((Path(tmp) / "textures" / "3d" / "ValidLUT.lut.png").exists())
+            self.assertIn("falling back to .xnb", stderr.getvalue())
+
+            # Explicit cube format must still raise on unsupported entry
+            with self.assertRaises(NotImplementedError):
+                bad_fmt.extract(tmp, lut_format="cube")
+
+            # Invalid lut_format values
+            for bad_val in (None, "invalid", 123):
+                with self.assertRaises(ValueError):
+                    valid.extract(tmp, lut_format=bad_val)
+
+    def test_strict_xnb_header_and_payload_validation(self):
+        for raw in (b"XNB", b"XNBw\x06", b"XXXX\x06\x00\x00\x00\x00\x00"):
+            e = Texture3DEntry()
+            e.data = raw
+            with self.assertRaises(ValueError):
+                e._parse_xnb_texture3d()
+
+        # Zero and negative dimensions
+        for dims in ((0, 4, 4), (4, -1, 4), (4, 4, 0)):
+            inner = _BytesIO()
+            inner.write_int(0, 'little')
+            for d in dims:
+                inner.write_int(d, 'little')
+            inner.write_int(0, 'little')
+            e = Texture3DEntry()
+            e.data = _build_xnb_v6(inner.getvalue())
+            with self.assertRaises(ValueError):
+                e._parse_xnb_texture3d()
+
+        # Negative and huge numbytes
+        for numbytes in (-4, 99999999):
+            inner = _BytesIO()
+            inner.write_int(0, 'little')
+            inner.write_int(2, 'little')
+            inner.write_int(2, 'little')
+            inner.write_int(2, 'little')
+            inner.write_int(numbytes, 'little')
+            e = Texture3DEntry()
+            e.data = _build_xnb_v6(inner.getvalue())
+            with self.assertRaises(ValueError):
+                e._parse_xnb_texture3d()
+
+    def test_strict_png_and_cube_import_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            png_path = os.path.join(tmp, "ok.lut.png")
+            PIL.Image.new("RGBA", (16, 4)).save(png_path)
+            for bad_w in (0, -1):
+                with self.assertRaises(ValueError):
+                    Texture3DEntry().import_file(png_path, width=bad_w)
+            for bad_d in (0, -1):
+                with self.assertRaises(ValueError):
+                    Texture3DEntry().import_file(png_path, depth=bad_d)
+
+            bare_size = os.path.join(tmp, "bare_size.cube")
+            Path(bare_size).write_text("LUT_3D_SIZE\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                Texture3DEntry().import_file(bare_size)
+
+            dup_size = os.path.join(tmp, "dup_size.cube")
+            Path(dup_size).write_text("LUT_3D_SIZE 1\nLUT_3D_SIZE 1\n0.0 0.0 0.0\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                Texture3DEntry().import_file(dup_size)
+
+            for bad_val in ("nan", "inf", "-inf"):
+                nf_cube = os.path.join(tmp, f"nonfinite_{bad_val}.cube")
+                Path(nf_cube).write_text(f"LUT_3D_SIZE 1\n{bad_val} 0.0 0.0\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    Texture3DEntry().import_file(nf_cube)
+
+    def test_uppercase_xnb_import_and_size(self):
+        orig = _make_synthetic_lut(4)
+        with tempfile.TemporaryDirectory() as tmp:
+            xnb_path = os.path.join(tmp, "UPPER.XNB")
+            orig.export_file(xnb_path)
+            reimp = Texture3DEntry()
+            reimp.import_file(xnb_path)
+            self.assertEqual(reimp.data, orig.data)
+            self.assertEqual(reimp.size, len(reimp.data))
+
+    def test_duplicate_basename_extract_unique_lut_png(self):
+        a = _make_synthetic_lut(4)
+        b = _make_synthetic_lut(4)
+        a.name = "dirA\\SameLUT"
+        b.name = "dirB\\SameLUT"
+        with tempfile.TemporaryDirectory() as tmp:
+            a.extract(tmp)
+            b.extract(tmp)
+            out_dir = Path(tmp) / "textures" / "3d"
+            files = sorted(p.name for p in out_dir.iterdir())
+            self.assertEqual(len(files), 2)
+            self.assertTrue(all(name.endswith(".lut.png") for name in files), files)
+
+    def test_import_entry_dispatch_texture3d(self):
+        orig = _make_synthetic_lut(4)
+        with tempfile.TemporaryDirectory() as tmp:
+            png_path = os.path.join(tmp, "SomeLUT.lut.png")
+            cube_path = os.path.join(tmp, "SomeLUT.cube")
+            orig.export_file(png_path)
+            orig.export_file(cube_path)
+            self.assertIsInstance(import_entry(png_path), Texture3DEntry)
+            self.assertIsInstance(import_entry(cube_path), Texture3DEntry)
 
     @unittest.skipUnless(FX_PKG.exists(), "Hades II Fx.pkg not found")
     def test_fx_texture3d_lut_roundtrip_png_and_cube(self):
