@@ -1,0 +1,12 @@
+[run]
+branch = true
+relative_files = true
+source = deppth2
+
+[paths]
+source =
+    deppth2/
+    *\deppth2\
+
+[report]
+show_missing = true
