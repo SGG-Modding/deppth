@@ -4,11 +4,14 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from unittest.mock import patch
 
 import PIL.Image
 
-from deppth2.entries import Texture3DEntry, import_entry, _build_xnb_v6
-from deppth2.sggpio import PackageReader
+from deppth2.deppth2 import pack
+from deppth2.entries import AtlasEntry, Texture3DEntry, import_entry, _build_xnb_v6
+from deppth2.sggpio import PackageReader, PackageWithManifestReader
+from deppth2.texpacking import build_atlases_hades
 from deppth2.utils import BytesIO as _BytesIO
 
 FX_PKG = Path(r"H:\SteamLibrary\steamapps\common\Hades II\Content\Packages\1080p\Fx.pkg")
@@ -418,6 +421,290 @@ class TestTexture3DLUTSupport(unittest.TestCase):
                     self.assertEqual((rw, rh, rd), (w, h, d))
                     for i in range(0, len(imgbytes), 4):
                         self.assertEqual(rbytes[i:i + 3], imgbytes[i:i + 3])
+
+    def test_pack_lut_only_and_bc7_skips_missing_atlases(self):
+        lut_a = _make_synthetic_lut(4)
+        lut_b = _make_synthetic_lut(4)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            lut_dir = src / "textures" / "3d"
+            lut_dir.mkdir(parents=True)
+            lut_a.export_file(str(lut_dir / "Alpha.lut.png"))
+            lut_b.export_file(str(lut_dir / "Beta.cube"))
+            lut_a.export_file(str(lut_dir / "Gamma.xnb"))
+            out_pkg = str(Path(tmp) / "lut_only.pkg")
+
+            # No manifest/ and no textures/atlases/; BC7 must skip texconv cleanly
+            pack(str(src), out_pkg, codec="BC7")
+
+            with PackageReader(out_pkg) as reader:
+                entries = list(reader)
+            self.assertEqual(len(entries), 3)
+            self.assertTrue(all(isinstance(e, Texture3DEntry) for e in entries))
+            self.assertEqual([e.name for e in entries], ["Alpha", "Beta", "Gamma"])
+            self.assertTrue(all(e.typeCode == b"\xAA" for e in entries))
+            self.assertEqual(entries[0].data, lut_a.data)
+            self.assertEqual(entries[1].data, lut_b.data)
+            self.assertEqual(entries[2].data, lut_a.data)
+
+    def test_pack_mixed_atlas_and_lut_and_entries_filter(self):
+        lut_keep = _make_synthetic_lut(4)
+        lut_skip = _make_synthetic_lut(2)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            (src / "manifest").mkdir(parents=True)
+            (src / "textures" / "atlases").mkdir(parents=True)
+            (src / "textures" / "3d").mkdir(parents=True)
+
+            # Minimal 2D atlas PNG + manifest JSON
+            PIL.Image.new("RGBA", (8, 8), (255, 0, 0, 255)).save(src / "textures" / "atlases" / "Sheet0.png")
+            atlas = AtlasEntry()
+            atlas.version = 4
+            atlas.name = "bin/Win/Atlases/Sheet0"
+            atlas.referencedTextureName = atlas.name
+            atlas.isReference = True
+            atlas.subAtlases = [{
+                "name": "TestMod\\sprite",
+                "rect": {"x": 0, "y": 0, "width": 8, "height": 8},
+                "topLeft": {"x": 0, "y": 0},
+                "originalSize": {"x": 8, "y": 8},
+                "scaleRatio": {"x": 1.0, "y": 1.0},
+                "isMulti": False,
+                "isMip": False,
+                "isAlpha8": False,
+                "hull": [],
+            }]
+            atlas.export_file(str(src / "manifest" / "Sheet0.atlas.json"))
+
+            lut_keep.export_file(str(src / "textures" / "3d" / "KeepLUT.lut.png"))
+            lut_skip.export_file(str(src / "textures" / "3d" / "SkipLUT.cube"))
+
+            mixed_pkg = str(Path(tmp) / "mixed.pkg")
+            pack(str(src), mixed_pkg)
+            with PackageWithManifestReader(mixed_pkg) as reader:
+                entries = list(reader)
+            types = [e.typeName for e in entries]
+            self.assertIn("texture", types)
+            self.assertEqual(types.count("texture3d"), 2)
+            lut_names = sorted(e.name for e in entries if e.typeName == "texture3d")
+            self.assertEqual(lut_names, ["KeepLUT", "SkipLUT"])
+
+            # Filter with *entries glob
+            filtered_pkg = str(Path(tmp) / "filtered.pkg")
+            pack(str(src), filtered_pkg, "Keep*")
+            with PackageReader(filtered_pkg) as reader:
+                filtered_entries = list(reader)
+            self.assertEqual(len(filtered_entries), 1)
+            self.assertEqual(filtered_entries[0].typeName, "texture3d")
+            self.assertEqual(filtered_entries[0].name, "KeepLUT")
+
+    def test_pack_duplicate_lut_stem_raises(self):
+        lut = _make_synthetic_lut(2)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            lut_dir = src / "textures" / "3d"
+            lut_dir.mkdir(parents=True)
+            lut.export_file(str(lut_dir / "Foo.lut.png"))
+            lut.export_file(str(lut_dir / "Foo.cube"))
+            with self.assertRaises(ValueError):
+                pack(str(src), str(Path(tmp) / "dup.pkg"))
+
+            src_ci = Path(tmp) / "src_ci"
+            lut_dir_ci = src_ci / "textures" / "3d"
+            lut_dir_ci.mkdir(parents=True)
+            lut.export_file(str(lut_dir_ci / "MyLut.lut.png"))
+            lut.export_file(str(lut_dir_ci / "mylut.cube"))
+            with self.assertRaises(ValueError):
+                pack(str(src_ci), str(Path(tmp) / "dup_ci.pkg"))
+
+    def test_pack_malformed_lut_fails_closed(self):
+        good_lut = _make_synthetic_lut(2)
+        with tempfile.TemporaryDirectory() as tmp:
+            src_cube = Path(tmp) / "src_cube"
+            (src_cube / "textures" / "3d").mkdir(parents=True)
+            good_lut.export_file(str(src_cube / "textures" / "3d" / "AAA_Good.lut.png"))
+            (src_cube / "textures" / "3d" / "ZZZ_Bad.cube").write_text("LUT_3D_SIZE 2\n0 0 0\n", encoding="utf-8")
+            out_cube = Path(tmp) / "bad_cube.pkg"
+            with self.assertRaises(ValueError):
+                pack(str(src_cube), str(out_cube))
+            self.assertFalse(out_cube.exists())
+            self.assertFalse(Path(f"{out_cube}_manifest").exists())
+
+            src_png = Path(tmp) / "src_png"
+            (src_png / "textures" / "3d").mkdir(parents=True)
+            good_lut.export_file(str(src_png / "textures" / "3d" / "AAA_Good.lut.png"))
+            PIL.Image.new("RGBA", (10, 4)).save(src_png / "textures" / "3d" / "ZZZ_Bad.lut.png")
+            out_png = Path(tmp) / "bad_png.pkg"
+            with self.assertRaises(ValueError):
+                pack(str(src_png), str(out_png))
+            self.assertFalse(out_png.exists())
+            self.assertFalse(Path(f"{out_png}_manifest").exists())
+
+            src_xnb = Path(tmp) / "src_xnb"
+            (src_xnb / "textures" / "3d").mkdir(parents=True)
+            good_lut.export_file(str(src_xnb / "textures" / "3d" / "AAA_Good.lut.png"))
+            (src_xnb / "textures" / "3d" / "ZZZ_Bad.xnb").write_bytes(b"NOT_AN_XNB_FILE")
+            out_xnb = Path(tmp) / "bad_xnb.pkg"
+            with self.assertRaises(ValueError):
+                pack(str(src_xnb), str(out_xnb))
+            self.assertFalse(out_xnb.exists())
+            self.assertFalse(Path(f"{out_xnb}_manifest").exists())
+
+    def test_pack_empty_lut_dir_without_manifest_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            (src / "textures" / "3d").mkdir(parents=True)
+            out_pkg = Path(tmp) / "empty.pkg"
+            with self.assertRaises(ValueError):
+                pack(str(src), str(out_pkg))
+            self.assertFalse(out_pkg.exists())
+            self.assertFalse(Path(f"{out_pkg}_manifest").exists())
+
+    def test_lut_symlinks_rejected(self):
+        lut = _make_synthetic_lut(2)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            lut_dir = src / "textures" / "3d"
+            lut_dir.mkdir(parents=True)
+            lut.export_file(str(lut_dir / "Link.lut.png"))
+
+            with patch("deppth2.deppth2.os.path.islink", return_value=True):
+                with self.assertRaises(ValueError):
+                    pack(str(src), str(Path(tmp) / "sym_pack.pkg"))
+
+            with patch.object(Path, "is_symlink", return_value=True):
+                with self.assertRaises(ValueError):
+                    build_atlases_hades(str(src), os.path.join(tmp, "TestAuthor-SymMod"), deppth2_pack=True)
+
+    def test_hadespack_lut_only_and_mixed_lowres(self):
+        lut_png = _make_synthetic_lut(4)
+        lut_cube = _make_synthetic_lut(4)
+        lut_xnb = _make_synthetic_lut(2)
+        old_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            try:
+                os.chdir(tmp)
+
+                # LUT-only source
+                lut_only_src = Path(tmp) / "lut_only_src"
+                (lut_only_src / "textures" / "3d").mkdir(parents=True)
+                (lut_only_src / "3d").mkdir(parents=True)
+                lut_png.export_file(str(lut_only_src / "OnlyPng.lut.png"))
+                lut_cube.export_file(str(lut_only_src / "OnlyCube.cube"))
+                lut_xnb.export_file(str(lut_only_src / "3d" / "OnlyXnb.xnb"))
+
+                lut_only_target = os.path.join(tmp, "TestAuthor-LutOnly")
+                build_atlases_hades(str(lut_only_src), lut_only_target, deppth2_pack=True)
+
+                with PackageReader(lut_only_target + ".pkg") as reader:
+                    entries = list(reader)
+                self.assertEqual([e.name for e in entries], ["OnlyCube", "OnlyPng", "OnlyXnb"])
+                self.assertTrue(all(e.typeCode == b"\xAA" for e in entries))
+
+                # Mixed 2D sprite + LUTs with lowres=True
+                mixed_src = Path(tmp) / "mixed_src"
+                (mixed_src / "GUI").mkdir(parents=True)
+                (mixed_src / "textures" / "3d").mkdir(parents=True)
+                PIL.Image.new("RGBA", (30, 30), (0, 255, 0, 255)).save(mixed_src / "GUI" / "icon.png")
+                lut_png.export_file(str(mixed_src / "MixedPng.lut.png"))
+                lut_cube.export_file(str(mixed_src / "MixedCube.cube"))
+                # Stray PNG under textures/3d/ must be excluded from 2D atlas packing
+                PIL.Image.new("RGBA", (12, 12), (0, 0, 255, 255)).save(mixed_src / "textures" / "3d" / "ignore_me.png")
+
+                mixed_target = os.path.join(tmp, "TestAuthor-MixedMod")
+                build_atlases_hades(str(mixed_src), mixed_target, deppth2_pack=True, lowres=True)
+
+                with PackageWithManifestReader(mixed_target + ".pkg") as reader:
+                    entries = list(reader)
+                    manifest_subnames = [
+                        sub["name"]
+                        for m in reader.manifest.values()
+                        for sub in m.subAtlases
+                    ]
+                # Only the 2D GUI sprite should be in the manifest
+                self.assertEqual(manifest_subnames, ["TestAuthor-MixedMod\\GUI\\icon"])
+                lut_entries = [e for e in entries if e.typeName == "texture3d"]
+                self.assertEqual([e.name for e in lut_entries], ["MixedCube", "MixedPng"])
+                # Verify lowres=True did NOT downscale LUT dimensions
+                for lut_entry in lut_entries:
+                    _, w, h, d, _ = lut_entry._parse_xnb_texture3d()
+                    self.assertEqual((w, h, d), (4, 4, 4))
+                self.assertEqual(lut_entries[1].data, lut_png.data)
+
+                # Duplicate LUT stems across folders must raise ValueError
+                dup_src = Path(tmp) / "dup_src"
+                (dup_src / "a").mkdir(parents=True)
+                (dup_src / "b").mkdir(parents=True)
+                lut_png.export_file(str(dup_src / "a" / "Same.lut.png"))
+                lut_cube.export_file(str(dup_src / "b" / "Same.cube"))
+                with self.assertRaises(ValueError):
+                    build_atlases_hades(str(dup_src), os.path.join(tmp, "TestAuthor-DupMod"), deppth2_pack=True)
+
+                # Case-insensitive duplicate LUT stems must raise and preserve pre-existing target_dir sentinel
+                dup_ci_src = Path(tmp) / "dup_ci_src"
+                (dup_ci_src / "a").mkdir(parents=True)
+                (dup_ci_src / "b").mkdir(parents=True)
+                lut_png.export_file(str(dup_ci_src / "a" / "MyLut.lut.png"))
+                lut_png.export_file(str(dup_ci_src / "b" / "mylut.lut.png"))
+                dup_ci_target = Path(tmp) / "TestAuthor-DupCiMod"
+                dup_ci_target.mkdir()
+                sentinel = dup_ci_target / "sentinel.txt"
+                sentinel.write_text("keep me", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    build_atlases_hades(str(dup_ci_src), str(dup_ci_target), deppth2_pack=True)
+                self.assertTrue(sentinel.exists())
+                self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep me")
+
+                # Empty source_dir must raise ValueError without wiping target_dir
+                empty_src = Path(tmp) / "empty_src"
+                empty_src.mkdir()
+                with self.assertRaises(ValueError):
+                    build_atlases_hades(str(empty_src), str(dup_ci_target), deppth2_pack=True)
+                self.assertTrue(sentinel.exists())
+
+                # Malformed LUT must raise ValueError without wiping pre-existing target_dir sentinel
+                bad_hpk_src = Path(tmp) / "bad_hpk_src"
+                (bad_hpk_src / "3d").mkdir(parents=True)
+                (bad_hpk_src / "3d" / "Broken.cube").write_text("LUT_3D_SIZE 2\n0.0 0.0 0.0\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    build_atlases_hades(str(bad_hpk_src), str(dup_ci_target), deppth2_pack=True)
+                self.assertTrue(sentinel.exists())
+                self.assertFalse(Path(str(dup_ci_target) + ".pkg").exists())
+            finally:
+                os.chdir(old_cwd)
+
+    def test_pack_symlink_dir_and_non_lut_symlink(self):
+        lut = _make_synthetic_lut(2)
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            lut_dir = src / "textures" / "3d"
+            lut_dir.mkdir(parents=True)
+            lut.export_file(str(lut_dir / "Valid.lut.png"))
+            (lut_dir / "notes.txt").write_text("ignore", encoding="utf-8")
+
+            # Symlinked textures/3d directory itself must raise ValueError
+            real_islink = os.path.islink
+            with unittest.mock.patch("deppth2.deppth2.os.path.islink", side_effect=lambda p: os.path.normpath(str(p)) == os.path.normpath(str(lut_dir)) or real_islink(p)):
+                with self.assertRaises(ValueError):
+                    pack(str(src), str(Path(tmp) / "symdir.pkg"))
+
+            # Non-LUT symlink inside textures/3d/ is ignored (matches find_lut_files)
+            notes_path = os.path.normpath(str(lut_dir / "notes.txt"))
+            with unittest.mock.patch("deppth2.deppth2.os.path.islink", side_effect=lambda p: os.path.normpath(str(p)) == notes_path or real_islink(p)):
+                out_pkg = Path(tmp) / "nonlut_sym.pkg"
+                pack(str(src), str(out_pkg))
+                with PackageReader(str(out_pkg)) as reader:
+                    self.assertEqual([e.name for e in reader], ["Valid"])
+
+    def test_export_cube_sanitizes_title(self):
+        lut = _make_synthetic_lut(2)
+        lut.name = 'Bad"\nLUT_3D_SIZE 99\n#'
+        with tempfile.TemporaryDirectory() as tmp:
+            cube_path = Path(tmp) / "sanitized.cube"
+            lut.export_file(str(cube_path))
+            reimp = Texture3DEntry()
+            reimp.import_file(str(cube_path))
+            self.assertEqual(reimp.data, lut.data)
 
 
 if __name__ == "__main__":

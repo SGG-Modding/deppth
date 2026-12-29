@@ -549,9 +549,10 @@ class Texture3DEntry(XNBAssetEntryBase):
     _, width, height, depth, imgbytes = self._parse_xnb_texture3d()
     if not (width == height == depth):
       raise ValueError(f'.cube export requires a cubic LUT, got {width}x{height}x{depth}')
+    title = os.path.basename(self.name).replace('\r', ' ').replace('\n', ' ').replace('"', "'")
     lines = [
       '# Exported by deppth2',
-      f'TITLE "{os.path.basename(self.name)}"',
+      f'TITLE "{title}"',
       f'LUT_3D_SIZE {width}',
       'DOMAIN_MIN 0.0 0.0 0.0',
       'DOMAIN_MAX 1.0 1.0 1.0',
@@ -665,6 +666,8 @@ class Texture3DEntry(XNBAssetEntryBase):
       self._import_cube(path)
       return
     super().import_file(path)
+    if path_lower.endswith('.xnb'):
+      self._parse_xnb_texture3d()
 
   def _extraction_path(self, target):
     initial_path = os.path.join(target, 'textures', '3d', os.path.basename(self.name))

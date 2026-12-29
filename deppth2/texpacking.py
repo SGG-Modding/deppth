@@ -76,6 +76,28 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
         print("Please provide a target with your mod guid, example ThunderstoreTeamName-Modname")
         return
 
+    lut_files = find_lut_files(source_dir)
+    files = find_files(source_dir)
+    if not files and not lut_files:
+        raise ValueError(f"No packable textures or 3D LUTs found in {source_dir!r}")
+
+    if lut_files:
+        from .deppth2 import _lut_entry_name
+        from .entries import Texture3DEntry
+        seen_lut_names = {}
+        for lut_path in lut_files:
+            lut_name = _lut_entry_name(lut_path.name)
+            lut_key = lut_name.casefold()
+            if lut_key in seen_lut_names:
+                raise ValueError(
+                    f"Duplicate 3D LUT entry name {lut_name!r}: {seen_lut_names[lut_key]!r} and {str(lut_path)!r}"
+                )
+            seen_lut_names[lut_key] = str(lut_path)
+            if deppth2_pack:
+                probe = Texture3DEntry()
+                probe.name = lut_name
+                probe.import_file(str(lut_path))
+
     if os.path.isdir(target_dir) == True:
         print(f"Target directory {target_dir} already exists, deleting it.")
         shutil.rmtree(target_dir)
@@ -84,7 +106,11 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
     os.mkdir(os.path.join(target_dir, "textures"))
     os.mkdir(os.path.join(target_dir, "textures", "atlases"))
 
-    files = find_files(source_dir)
+    if lut_files:
+        lut_target_dir = os.path.join(target_dir, "textures", "3d")
+        os.makedirs(lut_target_dir, exist_ok=True)
+        for lut_path in lut_files:
+            shutil.copyfile(lut_path, os.path.join(lut_target_dir, lut_path.name))
     hulls = {}
     namemap = {}
     scaleRatioMap = {}
@@ -92,86 +118,87 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
 
     temp_name_mapping = {}
     temp_files = []
-
-    for file_path in files:
-        rel_path = os.path.relpath(file_path, source_dir)
-        namemap[rel_path] = str(file_path)
-        scaleRatioMap[rel_path] = get_scale_ratio(file_path)
-
-    # Create temporary images with unique names for PyTexturePacker to not override when creating the json file
-    temp_dir = tempfile.mkdtemp()
-    try:
-        for rel_path, original_path in namemap.items():
-            temp_filename = f"img_{len(temp_files)}.png"
-            temp_path = os.path.join(temp_dir, temp_filename)
-
-            shutil.copyfile(original_path, temp_path)
-            shrink_ratio = None
-            if lowres:
-                shrink_ratio, new_size = shrink_image(temp_path)
-                scaleRatioMap[rel_path]["x"] *= shrink_ratio["x"]
-                scaleRatioMap[rel_path]["y"] *= shrink_ratio["y"]
-
-            if include_hulls:
-                hulls[rel_path] = get_hull_points(temp_path)
-            if not hulls.get(rel_path):
-                manifest_hull = get_hull_from_manifest(original_path, shrink_ratio)
-                if lowres:
-                    hulls[rel_path] = [(point["x"], point["y"]) for point in manifest_hull]
-                else:
-                    manifestHulls[rel_path] = manifest_hull
-
-            temp_files.append(temp_path)
-            temp_name_mapping[temp_filename] = rel_path
-
-        packer = PyTexturePacker.Packer.create(max_width=4096, max_height=4096, bg_color=0x00000000, atlas_format='json',
-            enable_rotated=False, trim_mode=1, border_padding=0, shape_padding=1)
-        try:
-            packer.pack(temp_files, f'{basename}%d')#use temp instead
-        except OSError as error:
-            # PyTexturePacker leaves its input handle in the traceback if decoding fails
-            while error is not None:
-                traceback.clear_frames(error.__traceback__)
-                error = error.__cause__ or error.__context__
-            raise
-    finally:
-        shutil.rmtree(temp_dir)
-
-    # Now, loop through the atlases made and transform them to be the right format
-    index = 0
-    atlases = []
     manifest_paths = [] # Manifest Path Start
-    while os.path.exists(f'{basename}{index}.json'):
-        with open(f'{basename}{index}.json', 'r') as f:
-            original_data = json.load(f)
 
-        # Set the temporary frame names back to path version
-        new_frames = {}
-        for temp_filename, frame_data in original_data['frames'].items():
-            final_path = temp_name_mapping[temp_filename].replace('/', '\\')
-            new_frames[final_path] = frame_data
+    if files:
+        for file_path in files:
+            rel_path = os.path.relpath(file_path, source_dir)
+            namemap[rel_path] = str(file_path)
+            scaleRatioMap[rel_path] = get_scale_ratio(file_path)
 
-        original_data['frames'] = new_frames
-
-        with open(f'{basename}{index}.json', 'w') as f:
-            json.dump(original_data, f, indent=2)
-
-        atlases.append(transform_atlas(target_dir, basename, f'{basename}{index}.json', namemap, hulls, source_dir, manifest_paths, scaleRatioMap=scaleRatioMap, manifestHulls=manifestHulls))
-        os.remove(f'{basename}{index}.json')
-        index += 1
-
-    # Now, loop through the atlas images made and move them to the package folder
-    index = 0
-    while os.path.exists(f'{basename}{index}.png') or os.path.exists(f'{basename}{index}.dds'):
+        # Create temporary images with unique names for PyTexturePacker to not override when creating the json file
+        temp_dir = tempfile.mkdtemp()
         try:
-            os.rename(f'{basename}{index}.png', os.path.join(target_dir, "textures", "atlases", f'{basename}{index}.png'))
-        except:
-            pass
-        try:
-            os.rename(f'{basename}{index}.dds', os.path.join(target_dir, "textures", "atlases", f'{basename}{index}.dds'))
-        except:
-            pass
-        index += 1
+            for rel_path, original_path in namemap.items():
+                temp_filename = f"img_{len(temp_files)}.png"
+                temp_path = os.path.join(temp_dir, temp_filename)
+
+                shutil.copyfile(original_path, temp_path)
+                shrink_ratio = None
+                if lowres:
+                    shrink_ratio, new_size = shrink_image(temp_path)
+                    scaleRatioMap[rel_path]["x"] *= shrink_ratio["x"]
+                    scaleRatioMap[rel_path]["y"] *= shrink_ratio["y"]
+
+                if include_hulls:
+                    hulls[rel_path] = get_hull_points(temp_path)
+                if not hulls.get(rel_path):
+                    manifest_hull = get_hull_from_manifest(original_path, shrink_ratio)
+                    if lowres:
+                        hulls[rel_path] = [(point["x"], point["y"]) for point in manifest_hull]
+                    else:
+                        manifestHulls[rel_path] = manifest_hull
+
+                temp_files.append(temp_path)
+                temp_name_mapping[temp_filename] = rel_path
+
+            packer = PyTexturePacker.Packer.create(max_width=4096, max_height=4096, bg_color=0x00000000, atlas_format='json',
+                enable_rotated=False, trim_mode=1, border_padding=0, shape_padding=1)
+            try:
+                packer.pack(temp_files, f'{basename}%d')#use temp instead
+            except OSError as error:
+                # PyTexturePacker leaves its input handle in the traceback if decoding fails
+                while error is not None:
+                    traceback.clear_frames(error.__traceback__)
+                    error = error.__cause__ or error.__context__
+                raise
+        finally:
+            shutil.rmtree(temp_dir)
+
+        # Now, loop through the atlases made and transform them to be the right format
+        index = 0
+        atlases = []
+        while os.path.exists(f'{basename}{index}.json'):
+            with open(f'{basename}{index}.json', 'r') as f:
+                original_data = json.load(f)
+
+            # Set the temporary frame names back to path version
+            new_frames = {}
+            for temp_filename, frame_data in original_data['frames'].items():
+                final_path = temp_name_mapping[temp_filename].replace('/', '\\')
+                new_frames[final_path] = frame_data
+
+            original_data['frames'] = new_frames
+
+            with open(f'{basename}{index}.json', 'w') as f:
+                json.dump(original_data, f, indent=2)
+
+            atlases.append(transform_atlas(target_dir, basename, f'{basename}{index}.json', namemap, hulls, source_dir, manifest_paths, scaleRatioMap=scaleRatioMap, manifestHulls=manifestHulls))
+            os.remove(f'{basename}{index}.json')
+            index += 1
+
+        # Now, loop through the atlas images made and move them to the package folder
+        index = 0
+        while os.path.exists(f'{basename}{index}.png') or os.path.exists(f'{basename}{index}.dds'):
+            try:
+                os.rename(f'{basename}{index}.png', os.path.join(target_dir, "textures", "atlases", f'{basename}{index}.png'))
+            except:
+                pass
+            try:
+                os.rename(f'{basename}{index}.dds', os.path.join(target_dir, "textures", "atlases", f'{basename}{index}.dds'))
+            except:
+                pass
+            index += 1
 
     # Create the packages
     if deppth2_pack:
@@ -255,11 +282,42 @@ def get_hull_points(path):
     else:
         return []
 
+def _is_in_lut_dir(path, source_dir):
+    rel_parts = tuple(p.lower() for p in Path(path).relative_to(source_dir).parts[:-1])
+    return rel_parts[:1] == ('3d',) or rel_parts[:2] == ('textures', '3d')
+
+def _is_lut_file(path, source_dir):
+    name_lower = Path(path).name.lower()
+    if name_lower.endswith('.lut.png') or name_lower.endswith('.cube'):
+        return True
+    if name_lower.endswith('.xnb') and _is_in_lut_dir(path, source_dir):
+        return True
+    return False
+
+def find_lut_files(source_dir):
+    source_path = Path(source_dir)
+    lut_files = []
+    for path in sorted(source_path.rglob('*')):
+        if path.is_symlink():
+            if _is_lut_file(path, source_path):
+                raise ValueError(f"Refusing to follow symlink for 3D LUT: {str(path)!r}")
+            continue
+        if not path.is_file():
+            continue
+        if _is_lut_file(path, source_path):
+            lut_files.append(path)
+    return lut_files
+
 def find_files(source_dir):
+    source_path = Path(source_dir)
     file_list = []
-    for path in Path(source_dir).rglob('*.png'):
+    for path in source_path.rglob('*.png'):
+        if _is_in_lut_dir(path, source_path) or path.name.lower().endswith('.lut.png'):
+            continue
         file_list.append(path)
-    for path in Path(source_dir).rglob('*.dds'):
+    for path in source_path.rglob('*.dds'):
+        if _is_in_lut_dir(path, source_path):
+            continue
         file_list.append(path)
     return file_list
 

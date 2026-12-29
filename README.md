@@ -54,7 +54,7 @@ This doesn't extract lower mip textures by default as they are irrelevant for mo
 The Deppth2 module exposes functions that perform the actions described above, plus a fourth (which is also part of the CLI) to list the contents of a package. It's basically just a programmer interface for the same things the CLI does -- the latter is just a wrapper for the former.
 ```py
     list(name, *patterns, logger=lambda  s: None)
-    extract(package, target_dir, *entries, subtextures=False, logger=lambda  s: None, include_mip=False)
+    extract(package, target_dir, *entries, subtextures=False, logger=lambda  s: None, include_mip=False, lut_format='png')
     pack(source_dir, package, *entries, logger=lambda  s: None)
     patch(name, *patches, logger=lambda  s : None)
 ```
@@ -123,3 +123,32 @@ For example, if the package was in the folder by itself its file path in-game wo
     -sP or --skippack (not used above) set to skip automatic packing of images and Manifest.
     -iH or --includehulls (not used above) set to calculate hull points.
     -lR or --lowres downscales input (such as a 1080p package source) by a factor of 1.5 (which you can then use as a 720p package).
+
+## 3D LUTs (`Texture3D` / `0xAA`)
+
+Color-grading LUTs are stored as `Texture3D` (`0xAA`) entries in packages such as `Fx.pkg`.
+
+### Extracting LUTs
+
+LUTs are extracted into `<target>/textures/3d/`.
+
+    deppth2 ex Fx.pkg --lut-format png   # default: horizontal strip RGBA PNG (.lut.png)
+    deppth2 ex Fx.pkg --lut-format cube  # Adobe 3D LUT (.cube)
+    deppth2 ex Fx.pkg --lut-format xnb   # raw XNB (.xnb)
+
+### Packing LUTs
+
+With `deppth2 pk`, reads flat `.lut.png`, `.cube`, and `.xnb` files directly inside `<source>/textures/3d/`. The filename without `.lut.png`, `.cube`, or `.xnb` becomes the LUT entry name (case-insensitive duplicates raise `ValueError`). LUT-only folders do not require a `manifest/` directory.
+
+    deppth2 pk -s MyLutSource -t MyAuthor-MyLutMod.pkg
+
+With `deppth2 hpk`, you can pack a standalone LUT-only folder or mix LUTs with 2D sprite PNGs into a single mod `.pkg`. `.lut.png` and `.cube` files anywhere under the source folder, and `.xnb` files under `textures/3d/` or `3d/`, are routed to `textures/3d/`, excluded from 2D atlas packing, and never downscaled by `--lowres`.
+
+    deppth2 hpk -s MyModAssets -t MyAuthor-MyMod
+
+### Using a Packed LUT in a Hades II Mod
+
+```lua
+LoadPackages({ Name = _PLUGIN.guid })
+AdjustColorGrading({ Name = "<LutName>", Duration = 0.5 })
+```
