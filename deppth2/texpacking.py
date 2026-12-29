@@ -24,7 +24,7 @@ def build_atlases(source_dir, target_dir, basename, size, include_hulls=False):
             hulls[filename.name] = get_hull_points(filename)
         else:
             hulls[filename.name] = []
-            namemap[filename.name] = str(filename)
+        namemap[filename.name] = str(filename)
 
     # Perfom the packing. This will create the spritesheets and primitive atlases, which we'll need to turn to usable ones
     packer = PyTexturePacker.Packer.create(max_width=size[0], max_height=size[1], bg_color=0x00000000, atlas_format='json',
@@ -64,17 +64,15 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
         None
     """
 
+    target_dir = os.path.normpath(target_dir)
     print("Targetted dir:", target_dir)
     basename = os.path.splitext(os.path.basename(target_dir))[0]
     print("_PLUGIN.guid, basename:", basename)
 
-    # Regex check to make sure user inserts a mod guid type basename
+    # Warn if target basename does not follow Thunderstore TeamName-ModName convention
     regexpattern = r"^[a-z0-9]+(\w+[a-z0-9])?-\w+$"
-    if re.match(regexpattern, basename, flags=re.I|re.A):
-        pass
-    else:
-        print("Please provide a target with your mod guid, example ThunderstoreTeamName-Modname")
-        return
+    if not re.match(regexpattern, basename, flags=re.I|re.A):
+        print(f"Warning: target basename '{basename}' does not match ThunderstoreTeamName-ModName format; proceeding anyway.")
 
     if os.path.isdir(target_dir) == True:
         print(f"Target directory {target_dir} already exists, deleting it.")
@@ -98,9 +96,10 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
         namemap[rel_path] = str(file_path)
         scaleRatioMap[rel_path] = get_scale_ratio(file_path)
 
-    # Create temporary images with unique names for PyTexturePacker to not override when creating the json file
-    temp_dir = tempfile.mkdtemp()
-    try:
+    # Create temporary images and pack atlases in an isolated temp directory (never pollute CWD)
+    atlases = []
+    manifest_paths = [] # Manifest Path Start
+    with tempfile.TemporaryDirectory() as temp_dir:
         for rel_path, original_path in namemap.items():
             temp_filename = f"img_{len(temp_files)}.png"
             temp_path = os.path.join(temp_dir, temp_filename)
@@ -127,51 +126,43 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
         packer = PyTexturePacker.Packer.create(max_width=4096, max_height=4096, bg_color=0x00000000, atlas_format='json',
             enable_rotated=False, trim_mode=1, border_padding=0, shape_padding=1)
         try:
-            packer.pack(temp_files, f'{basename}%d')#use temp instead
+            packer.pack(temp_files, f'{basename}%d', temp_dir)
         except OSError as error:
             # PyTexturePacker leaves its input handle in the traceback if decoding fails
             while error is not None:
                 traceback.clear_frames(error.__traceback__)
                 error = error.__cause__ or error.__context__
             raise
-    finally:
-        shutil.rmtree(temp_dir)
 
-    # Now, loop through the atlases made and transform them to be the right format
-    index = 0
-    atlases = []
-    manifest_paths = [] # Manifest Path Start
-    while os.path.exists(f'{basename}{index}.json'):
-        with open(f'{basename}{index}.json', 'r') as f:
-            original_data = json.load(f)
+        # Now, loop through the atlases made and transform them to be the right format
+        index = 0
+        while os.path.exists(os.path.join(temp_dir, f'{basename}{index}.json')):
+            json_path = os.path.join(temp_dir, f'{basename}{index}.json')
+            with open(json_path, 'r') as f:
+                original_data = json.load(f)
 
-        # Set the temporary frame names back to path version
-        new_frames = {}
-        for temp_filename, frame_data in original_data['frames'].items():
-            final_path = temp_name_mapping[temp_filename].replace('/', '\\')
-            new_frames[final_path] = frame_data
+            # Set the temporary frame names back to path version
+            new_frames = {}
+            for temp_filename, frame_data in original_data['frames'].items():
+                final_path = temp_name_mapping[temp_filename].replace('/', '\\')
+                new_frames[final_path] = frame_data
 
-        original_data['frames'] = new_frames
+            original_data['frames'] = new_frames
 
-        with open(f'{basename}{index}.json', 'w') as f:
-            json.dump(original_data, f, indent=2)
+            with open(json_path, 'w') as f:
+                json.dump(original_data, f, indent=2)
 
-        atlases.append(transform_atlas(target_dir, basename, f'{basename}{index}.json', namemap, hulls, source_dir, manifest_paths, scaleRatioMap=scaleRatioMap, manifestHulls=manifestHulls))
-        os.remove(f'{basename}{index}.json')
-        index += 1
+            atlases.append(transform_atlas(target_dir, basename, json_path, namemap, hulls, source_dir, manifest_paths, scaleRatioMap=scaleRatioMap, manifestHulls=manifestHulls))
+            index += 1
 
-    # Now, loop through the atlas images made and move them to the package folder
-    index = 0
-    while os.path.exists(f'{basename}{index}.png') or os.path.exists(f'{basename}{index}.dds'):
-        try:
-            os.rename(f'{basename}{index}.png', os.path.join(target_dir, "textures", "atlases", f'{basename}{index}.png'))
-        except:
-            pass
-        try:
-            os.rename(f'{basename}{index}.dds', os.path.join(target_dir, "textures", "atlases", f'{basename}{index}.dds'))
-        except:
-            pass
-        index += 1
+        # Now, loop through the atlas images made and move them to the package folder
+        index = 0
+        while os.path.exists(os.path.join(temp_dir, f'{basename}{index}.png')) or os.path.exists(os.path.join(temp_dir, f'{basename}{index}.dds')):
+            for ext in ('.png', '.dds'):
+                src_img = os.path.join(temp_dir, f'{basename}{index}{ext}')
+                if os.path.exists(src_img):
+                    shutil.move(src_img, os.path.join(target_dir, "textures", "atlases", f'{basename}{index}{ext}'))
+            index += 1
 
     # Create the packages
     if deppth2_pack:
@@ -263,13 +254,14 @@ def find_files(source_dir):
         file_list.append(path)
     return file_list
 
-def transform_atlas(target_dir, basename, filename, namemap, hulls={}, source_dir='', manifest_paths=[], scaleRatioMap = {}, manifestHulls = []):
+def transform_atlas(target_dir, basename, filename, namemap, hulls={}, source_dir='', manifest_paths=[], scaleRatioMap = {}, manifestHulls = {}):
+    atlas_stem = os.path.splitext(os.path.basename(filename))[0]
     with open(filename) as f:
         ptp_atlas = json.load(f)
         frames = ptp_atlas['frames']
         atlas = AtlasEntry()
         atlas.version = 4
-        atlas.name = f'bin/Win/Atlases/{os.path.splitext(filename)[0]}'
+        atlas.name = f'bin/Win/Atlases/{atlas_stem}'
         atlas.referencedTextureName = atlas.name
         atlas.isReference = True
         atlas.subAtlases = []
@@ -298,9 +290,7 @@ def transform_atlas(target_dir, basename, filename, namemap, hulls={}, source_di
                 subatlas['hull'] = manifestHulls.get(texture_name, [])
             atlas.subAtlases.append(subatlas)
 
-    atlas.export_file(f'{os.path.splitext(filename)[0]}.atlas.json')
-
-    os.rename(f'{os.path.splitext(filename)[0]}.atlas.json', os.path.join(target_dir, "manifest", f'{os.path.splitext(filename)[0]}.atlas.json'))
+    atlas.export_file(os.path.join(target_dir, "manifest", f'{atlas_stem}.atlas.json'))
     return atlas
 
 def transform_hull(hull, topLeft, size):
