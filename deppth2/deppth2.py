@@ -12,7 +12,7 @@ import shutil
 from importlib import resources
 from pathlib import Path
 from .sggpio import PackageWithManifestReader, PackageWithManifestWriter, PackageReader, PackageWriter
-from .entries import AtlasEntry, TextureEntry
+from .entries import AtlasEntry, TextureEntry, Texture3DEntry
 
 DEFAULT_GRANNY_MIP_COUNT = 6
 
@@ -30,7 +30,7 @@ def list_contents(name, *patterns, logger=lambda s: None):
           subname = subatlas['name']
           logger(f'  {subname}')
 
-def extract(package, target_dir, *entries, subtextures=False, logger=lambda s: None, include_mip=False):
+def extract(package, target_dir, *entries, subtextures=False, logger=lambda s: None, include_mip=False, lut_format='png'):
   includes = []
 
   if len(target_dir) == 0:
@@ -54,7 +54,7 @@ def extract(package, target_dir, *entries, subtextures=False, logger=lambda s: N
       if subtextures and entry.manifest_entry is None:
         allow_subtextures = False
         logger(f'No atlas for subtextures found. Subtextures for this entry will not be extracted.')
-      entry.extract(target_dir, subtextures=allow_subtextures, include_mip=include_mip)
+      entry.extract(target_dir, subtextures=allow_subtextures, include_mip=include_mip, lut_format=lut_format)
 
     if not f.manifest is None:
       for entry in f.manifest.values():
@@ -62,7 +62,7 @@ def extract(package, target_dir, *entries, subtextures=False, logger=lambda s: N
           continue
 
         logger(f'Extracting manifest entry {entry.name}')
-        entry.extract(target_dir, subtextures=subtextures, includes=includes, include_mip=include_mip)
+        entry.extract(target_dir, subtextures=subtextures, includes=includes, include_mip=include_mip, lut_format=lut_format)
 
     if len(includes) > 0:
       include_dir = os.path.join(target_dir, 'manifest')
@@ -83,6 +83,8 @@ def pack(source_dir, package, *entries, subtextures=False, logger=lambda s: None
 
   logger(f'Packing {source} to target package {target}')
 
+  source_lut_dir = os.path.join(source, 'textures', '3d')
+
   if subtextures:
     temp_dir = source + '_temp'
     logger('Creating Texture Atlases...')
@@ -95,20 +97,36 @@ def pack(source_dir, package, *entries, subtextures=False, logger=lambda s: None
     texconv = True
     texconvformat = 'BC7_UNORM'
 
-  if texconv:
+  atlases_dir = os.path.join(source, 'textures', 'atlases')
+  if texconv and os.path.isdir(atlases_dir) and any(
+    f.lower().endswith('.png') for f in os.listdir(atlases_dir)
+  ):
     # All png atlases, chosen format, overwrite, no mipmap levels
-    do_texconv(os.path.join(source, 'textures', 'atlases'), texconvformat)
+    do_texconv(atlases_dir, texconvformat)
+
+  lut_entries = _collect_lut_entries(source_lut_dir, entries)
 
   manifest_dir = os.path.join(source, 'manifest')
   manifest_entries = []
-  logger('Scanning Manifest')
-  for filename in os.listdir(manifest_dir):
-    if filename.endswith('.json'):
-      entry = _load_manifest_entry(os.path.join(manifest_dir, filename))
-      if not _entry_match(entries, entry):
-        continue
-      logger(entry.name)
-      manifest_entries.append(entry)
+  if os.path.isdir(manifest_dir):
+    logger('Scanning Manifest')
+    for filename in os.listdir(manifest_dir):
+      if filename.endswith('.json'):
+        entry = _load_manifest_entry(os.path.join(manifest_dir, filename))
+        if not _entry_match(entries, entry):
+          continue
+        logger(entry.name)
+        manifest_entries.append(entry)
+  elif not os.path.isdir(source_lut_dir):
+    raise FileNotFoundError(f'Manifest directory not found: {manifest_dir}')
+  elif not lut_entries:
+    raise ValueError(f'No matching 3D LUTs found in {source_lut_dir!r} and manifest directory not found: {manifest_dir}')
+
+  prepared_luts = []
+  for lut_entry, lut_path in lut_entries:
+    logger(f'Importing 3D LUT {lut_path}')
+    lut_entry.import_file(lut_path)
+    prepared_luts.append((lut_entry, lut_path))
 
   with PackageWriter(target, compressor='lz4') as pkg_writer, PackageWriter(f'{target}_manifest') as manifest_writer:
     for manifest_entry in manifest_entries:
@@ -125,6 +143,10 @@ def pack(source_dir, package, *entries, subtextures=False, logger=lambda s: None
         pkg_writer.write_entry(texture_entry)
       else:
         logger(f'Could not find atlas image for {entry_sheet_path}. Entry will be skipped.')
+
+    for lut_entry, lut_path in prepared_luts:
+      logger(f'Packing 3D LUT {lut_path}')
+      pkg_writer.write_entry(lut_entry)
 
 def pack_3d(source_dir, package, logger=lambda s: None, codec='BC7', is3D=False, mip_count=DEFAULT_GRANNY_MIP_COUNT):
   curdir = os.getcwd()
@@ -191,6 +213,48 @@ def patch(name, *patches, logger=lambda s : None):
   # Delete the old files
   os.remove(package_old_path)
   os.remove(manifest_old_path)
+
+def _lut_entry_name(filename):
+  lower = filename.lower()
+  if lower.endswith('.lut.png'):
+    stem = filename[:-8]
+  elif lower.endswith('.cube'):
+    stem = filename[:-5]
+  elif lower.endswith('.xnb'):
+    stem = filename[:-4]
+  else:
+    return None
+  if not stem:
+    raise ValueError(f'Invalid 3D LUT filename: {filename!r}')
+  return stem
+
+def _collect_lut_entries(lut_dir, patterns):
+  lut_entries = []
+  if os.path.islink(lut_dir) or getattr(os.path, 'isjunction', lambda _: False)(lut_dir):
+    raise ValueError(f'Refusing to follow symlinked 3D LUT directory: {lut_dir!r}')
+  if not os.path.isdir(lut_dir):
+    return lut_entries
+
+  seen_names = {}
+  for filename in sorted(os.listdir(lut_dir)):
+    full_path = os.path.join(lut_dir, filename)
+    lut_name = _lut_entry_name(filename)
+    if lut_name is None:
+      continue
+    if os.path.islink(full_path):
+      raise ValueError(f'Refusing to follow symlink in 3D LUT directory: {full_path!r}')
+    if not os.path.isfile(full_path):
+      continue
+    lut_key = lut_name.casefold()
+    if lut_key in seen_names:
+      raise ValueError(f'Duplicate 3D LUT entry name {lut_name!r}: {seen_names[lut_key]!r} and {filename!r}')
+    seen_names[lut_key] = filename
+    entry = Texture3DEntry()
+    entry.name = lut_name
+    if not _entry_match(patterns, entry):
+      continue
+    lut_entries.append((entry, full_path))
+  return lut_entries
 
 def _load_manifest_entry(filename):
   if filename.endswith(".atlas.json"):

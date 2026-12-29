@@ -23,6 +23,7 @@ def main():
     extract_parser.add_argument('-e', '--entries', nargs='*', metavar='entry', help='One or more entry names to extract')
     extract_parser.add_argument('-s', '--subtextures', action='store_true', default=False, help='Export subtextures instead of full atlases')
     extract_parser.add_argument('--include-mip', action='store_true', default=False, help='Include lower mip levels of textures if available. Only applicable for subtexture extraction')
+    extract_parser.add_argument('--lut-format', choices=['xnb', 'png', 'cube'], default='png', help='Export format for Texture3D (0xAA) LUT entries (default: png)')
     extract_parser.set_defaults(func=cli_extract)
 
     # Pack parser
@@ -63,7 +64,11 @@ def main():
         parser.print_help()
         sys.exit(1)
 
-    args.func(args)
+    try:
+        args.func(args)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 def cli_list(args):
     path = args.path
@@ -77,8 +82,9 @@ def cli_extract(args):
     entries = args.entries or []
     subtextures = args.subtextures
     include_mip = args.include_mip
+    lut_format = args.lut_format
 
-    extract(source, target, *entries, subtextures=subtextures, logger=lambda s: print(s), include_mip=include_mip)
+    extract(source, target, *entries, subtextures=subtextures, logger=lambda s: print(s), include_mip=include_mip, lut_format=lut_format)
 
 def cli_pack(args):
     curdir = os.getcwd()
