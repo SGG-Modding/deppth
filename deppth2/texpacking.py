@@ -73,8 +73,7 @@ def build_atlases_hades(source_dir, target_dir, deppth2_pack=True, include_hulls
     if re.match(regexpattern, basename, flags=re.I|re.A):
         pass
     else:
-        print("Please provide a target with your mod guid, example ThunderstoreTeamName-Modname")
-        return
+        raise ValueError("Please provide a target with your mod guid, example ThunderstoreTeamName-Modname")
 
     lut_files = find_lut_files(source_dir)
     files = find_files(source_dir)

@@ -706,6 +706,29 @@ class TestTexture3DLUTSupport(unittest.TestCase):
             reimp.import_file(str(cube_path))
             self.assertEqual(reimp.data, lut.data)
 
+    def test_hadespack_invalid_target_guid_exits_nonzero(self):
+        from deppth2 import cli
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            src.mkdir()
+            target = Path(tmp) / "NoHyphenTarget"
+
+            with self.assertRaises(ValueError) as ctx:
+                build_atlases_hades(str(src), str(target), deppth2_pack=True)
+            self.assertIn("ThunderstoreTeamName-Modname", str(ctx.exception))
+            self.assertFalse(Path(f"{target}.pkg").exists())
+
+            stderr_buf = io.StringIO()
+            with patch("sys.argv", ["deppth2", "hpk", "-s", str(src), "-t", str(target)]), \
+                 redirect_stderr(stderr_buf):
+                with self.assertRaises(SystemExit) as exit_ctx:
+                    cli.main()
+            self.assertEqual(exit_ctx.exception.code, 1)
+            output = stderr_buf.getvalue()
+            self.assertIn("ThunderstoreTeamName-Modname", output)
+            self.assertNotIn("Traceback", output)
+
 
 if __name__ == "__main__":
     unittest.main()
