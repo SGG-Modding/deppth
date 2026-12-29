@@ -100,22 +100,24 @@ class TestBugfixesAndTexconvHardening(unittest.TestCase):
             d2.do_texconv("src_dir", "BC7_UNORM", target_dir="out_dir", is3D=False, mip_count=1)
             self.assertTrue(mock_run.call_args.kwargs.get("check"))
 
-    def test_do_texconv_missing_executable_raises_runtime_error_and_cli_exits_cleanly(self):
+    def test_do_texconv_missing_executable_raises_file_not_found_and_cli_exits_cleanly(self):
         import io
         from contextlib import redirect_stderr
         from deppth2 import cli
 
         with mock.patch("deppth2.deppth2.subprocess.run", side_effect=FileNotFoundError(2, "No such file")):
-            with self.assertRaises(RuntimeError) as ctx:
+            with self.assertRaises(FileNotFoundError) as ctx:
                 d2.do_texconv("src_dir", "BC7_UNORM", target_dir="out_dir")
-        self.assertIn("texconv executable not found", str(ctx.exception))
+        self.assertIn("texconv", str(ctx.exception).lower())
 
-        stderr_buf = io.StringIO()
-        with mock.patch("sys.argv", ["deppth2", "hpk", "-s", "src", "-t", "out", "-c", "BC7"]), \
-             mock.patch("deppth2.cli.build_atlases_hades", side_effect=RuntimeError(str(ctx.exception))), \
-             redirect_stderr(stderr_buf):
-            with self.assertRaises(SystemExit) as exit_ctx:
-                cli.main()
+        with tempfile.TemporaryDirectory() as tmp:
+            out_pkg = os.path.join(tmp, "out.pkg")
+            stderr_buf = io.StringIO()
+            with mock.patch("sys.argv", ["deppth2", "pack", "-s", tmp, "-t", out_pkg, "-c", "BC7"]), \
+                 mock.patch("deppth2.deppth2.subprocess.run", side_effect=FileNotFoundError(2, "No such file")), \
+                 redirect_stderr(stderr_buf):
+                with self.assertRaises(SystemExit) as exit_ctx:
+                    cli.main()
         self.assertEqual(exit_ctx.exception.code, 1)
         output = stderr_buf.getvalue()
         self.assertIn("texconv", output.lower())

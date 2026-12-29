@@ -265,6 +265,6 @@ def do_texconv(source_dir, format, target_dir=None, is3D=False, mip_count=1):
     subprocess.run([texconv_exe, recursive_flag, os.path.join(source_dir, "*.png"),
                       "-f", format, "-y", "-m", str(mip_count), "-o", target_dir, "--ignore-srgb"], check=True)
   except FileNotFoundError as exc:
-    raise RuntimeError(
-      f"texconv executable not found at '{texconv_exe}'. Ensure texconv is bundled or on PATH."
+    raise FileNotFoundError(
+      f"texconv executable not found at '{texconv_exe}'. Ensure deppth2 is installed with its bundled texconv binary."
     ) from exc
