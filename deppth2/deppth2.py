@@ -261,5 +261,10 @@ def do_texconv(source_dir, format, target_dir=None, is3D=False, mip_count=1):
   texconv_exe = get_texconv_path()
   target_dir = target_dir or source_dir
   recursive_flag = is3D and "-r:keep" or "-r"
-  subprocess.run([texconv_exe, recursive_flag, os.path.join(source_dir, "*.png"),
-                    "-f", format, "-y", "-m", str(mip_count), "-o", target_dir, "--ignore-srgb"], check=True)
+  try:
+    subprocess.run([texconv_exe, recursive_flag, os.path.join(source_dir, "*.png"),
+                      "-f", format, "-y", "-m", str(mip_count), "-o", target_dir, "--ignore-srgb"], check=True)
+  except FileNotFoundError as exc:
+    raise RuntimeError(
+      f"texconv executable not found at '{texconv_exe}'. Ensure texconv is bundled or on PATH."
+    ) from exc
