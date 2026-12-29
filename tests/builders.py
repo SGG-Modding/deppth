@@ -1,4 +1,8 @@
+import json
 import struct
+from types import SimpleNamespace
+
+from PIL import Image
 
 from deppth2 import sggpio
 from deppth2.entries import (
@@ -83,3 +87,44 @@ def write_package(path, entries, compressor="lz4"):
 def read_package(path):
     with sggpio.open_package(str(path), "r") as package:
         return list(package)
+
+
+def write_image(path, color=(200, 0, 0, 255), size=(16, 12), margin=(0, 0, 0, 0), mode="RGBA"):
+    left, top, right, bottom = margin
+    image = Image.new("RGBA", size, (0, 0, 0, 0))
+    image.paste(color, (left, top, size[0] - right, size[1] - bottom))
+    image = image.convert(mode)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    image.save(path)
+    return image
+
+
+def write_image_details(image_path, **details):
+    image_path.with_suffix(".json").write_text(json.dumps(details))
+
+
+def decode_bgra_texture(entry):
+    image_format, width, height, _, length = struct.unpack_from("<5i", entry.data, 10)
+    assert image_format == 0
+    return Image.frombytes("RGBA", (width, height), entry.data[30 : 30 + length], "raw", "BGRA")
+
+
+def read_sprites(path):
+    sprites = {}
+    with sggpio.open_package(str(path), "rm") as package:
+        for entry in package:
+            sheet = decode_bgra_texture(entry)
+            for details in entry.manifest_entry.subAtlases:
+                rect = details["rect"]
+                box = (
+                    rect["x"],
+                    rect["y"],
+                    rect["x"] + rect["width"],
+                    rect["y"] + rect["height"],
+                )
+                name = details["name"].replace("/", "\\")
+                assert name not in sprites
+                sprites[name] = SimpleNamespace(
+                    sheet=entry.name, box=box, image=sheet.crop(box), **details
+                )
+    return sprites
