@@ -14,10 +14,24 @@ from deppth2.entries import (
 )
 
 
+def xnb_file(image_format, width, height, pixels, depth_or_mips=1, version=6):
+    inner = struct.pack("<5i", image_format, width, height, depth_or_mips, len(pixels)) + pixels
+    if version == 5:
+        inner = b"\x01\x06Reader" + struct.pack("<i", 0) + b"\x00\x01" + inner
+    return b"XNBw" + bytes([version, 0]) + struct.pack("<i", len(inner) + 10) + inner
+
+
 def xnb_bytes(width=2, height=2, bgra=b"\x1e\x14\x0a\xff"):
-    pixels = bgra * (width * height)
-    inner = struct.pack("<5i", 0, width, height, 1, len(pixels)) + pixels
-    return b"XNBw\x06\x00" + struct.pack("<i", len(inner) + 10) + inner
+    return xnb_file(0, width, height, bgra * (width * height))
+
+
+def image_texture(name, image):
+    pixels = image.convert("RGBA").tobytes("raw", "BGRA")
+    return texture(name, xnb_file(0, *image.size, pixels))
+
+
+def color_table(name, size=2):
+    return texture3d(name, xnb_file(0, size, size, bytes(range(size**3 * 4)), size))
 
 
 def texture(name, data=None, cls=TextureEntry):
@@ -82,6 +96,11 @@ def write_package(path, entries, compressor="lz4"):
     with sggpio.open_package(str(path), "w", compressor=compressor) as package:
         for entry in entries:
             package.write_entry(entry)
+
+
+def write_package_with_manifest(path, entries, manifest):
+    write_package(path, entries)
+    write_package(f"{path}_manifest", manifest, "uncompressed")
 
 
 def read_package(path):
