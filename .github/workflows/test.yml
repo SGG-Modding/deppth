@@ -1,0 +1,89 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: python -m pip install -e . -r requirements-dev.txt
+      - name: Run tests
+        env:
+          COVERAGE_FILE: coverage-${{ matrix.os }}-${{ matrix.python }}.data
+        run: python -m pytest --cov --cov-report=term
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.os }}-${{ matrix.python }}
+          path: coverage-*.data
+          if-no-files-found: error
+          retention-days: 7
+
+  changed-lines:
+    name: Coverage of changed lines
+    if: github.event_name == 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: python -m pip install -r requirements-dev.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage-data
+          merge-multiple: true
+      - name: Combine coverage from every job
+        run: |
+          python -m coverage combine coverage-data/*.data
+          python -m coverage xml
+      - name: Require tests for changed lines
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: diff-cover coverage.xml --compare-branch "origin/$BASE_REF" --fail-under 90
+
+  tests-passed:
+    name: Tests passed
+    if: always()
+    needs: [test, changed-lines]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check results
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          COVERAGE_RESULT: ${{ needs.changed-lines.result }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          echo "tests: $TEST_RESULT, changed lines: $COVERAGE_RESULT"
+          test "$TEST_RESULT" = success
+          if [ "$EVENT_NAME" = pull_request ]; then
+            test "$COVERAGE_RESULT" = success
+          fi
