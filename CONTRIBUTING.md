@@ -12,6 +12,8 @@ Use Python 3.12 or newer for development. From the repository folder:
 
     python -m pytest
 
+To see each test as a sentence, add `--testdox`.
+
 To check the coverage of your changes the way the pull request check does, commit your work, then run:
 
     git fetch origin
@@ -30,6 +32,8 @@ If you work from a fork, compare with the remote that points to `SGG-Modding/dep
 Coverage only shows that a line ran. Reviewers also check that the test would catch a mistake.
 
 ## How to write a test
+
+If you have not written tests before, start with the [guide with examples](tests/README.md).
 
 - **Use the public functions.** Test through the command line, the functions in `deppth2.deppth2`, or `sggpio.open_package`. Do not test functions whose names start with `_`.
 - **Check the result.** Compare names, bytes, pixels or atlas data.

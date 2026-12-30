@@ -66,7 +66,7 @@ def test_texture_keeps_its_picture(workdir, run_cli):
 
 @needs_texconv
 @needs_python_312
-def test_mip_count_option(workdir, run_cli):
+def test_mip_count_option_sets_the_number_of_mips(workdir, run_cli):
     write_image(workdir / "src/a.png", RED, (16, 16))
 
     run_cli("hadespack-3d", "-s", "src", "-t", "Team-Mod", "--mip-count", "2")

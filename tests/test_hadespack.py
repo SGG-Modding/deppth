@@ -166,7 +166,7 @@ def test_hulls_are_left_out_by_default(workdir, run_cli):
     assert read_sprites("Team-Mod.pkg")["Team-Mod\\a"].hull == []
 
 
-@pytest.mark.parametrize("margin", [(0, 0, 0, 0), (3, 5, 1, 2)])
+@pytest.mark.parametrize("margin", [(0, 0, 0, 0), (3, 5, 1, 2)], ids=["no margin", "margin"])
 def test_hull_is_centered_on_the_trimmed_sprite(workdir, run_cli, margin):
     left, top, right, bottom = margin
     size = (16 + left + right, 12 + top + bottom)
@@ -191,7 +191,7 @@ def test_image_too_thin_for_a_hull_is_still_packed(workdir, run_cli):
     raises=IndexError,
     reason="Hulls cannot be made for images without transparency",
 )
-def test_hull_of_image_without_alpha(workdir, run_cli):
+def test_image_without_alpha_gets_a_hull(workdir, run_cli):
     write_image(workdir / "src" / "a.png", mode="RGB")
 
     run_cli("hpk", "-s", "src", "-t", "Team-Mod", "--includehulls")
@@ -201,7 +201,9 @@ def test_hull_of_image_without_alpha(workdir, run_cli):
 
 
 @pytest.mark.parametrize(
-    "size, packed_size", [((30, 15), (20, 10)), ((31, 16), (21, 11))]
+    "size, packed_size",
+    [((30, 15), (20, 10)), ((31, 16), (21, 11))],
+    ids=["exact", "rounded"],
 )
 def test_lowres_shrinks_sprite_but_keeps_its_size_in_game(workdir, run_cli, size, packed_size):
     original = workdir / "src" / "a.png"

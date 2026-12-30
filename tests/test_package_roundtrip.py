@@ -72,7 +72,7 @@ def test_entries_in_several_chunks_keep_order_and_data(tmp_path, small_chunks, c
     assert [(e.name, e.data) for e in read_package(path)] == expected
 
 
-def test_full_size_chunks(tmp_path):
+def test_full_size_chunks_are_readable(tmp_path):
     path = tmp_path / "a.pkg"
     expected = [(f"T{i}", bytes([i]) * 0x1800000) for i in range(2)]
     write_package(path, [texture(name, data) for name, data in expected])
@@ -134,9 +134,9 @@ def test_entry_over_chunk_limit_is_refused_with_advice(tmp_path, small_chunks):
         write_package(tmp_path / "a.pkg", [big])
 
 
-@pytest.mark.parametrize("version", [5, 7])
-@pytest.mark.parametrize("compressor, code", [("uncompressed", 0x00), ("lz4", 0x20)])
-def test_header_bytes(tmp_path, small_chunks, compressor, code, version):
+@pytest.mark.parametrize("version", [5, 7], ids="version {}".format)
+@pytest.mark.parametrize("compressor, code", [("uncompressed", 0x00), ("lz4", 0x20)], ids=["uncompressed", "lz4"])
+def test_header_has_the_compression_code_and_version(tmp_path, small_chunks, compressor, code, version):
     path = tmp_path / "a.pkg"
     with sggpio.open_package(str(path), "w", compressor=compressor, version=version):
         pass
@@ -147,7 +147,7 @@ def test_header_bytes(tmp_path, small_chunks, compressor, code, version):
         assert list(package) == []
 
 
-def test_texture_and_include_bytes(tmp_path, small_chunks):
+def test_textures_and_includes_have_the_expected_bytes(tmp_path, small_chunks):
     path = tmp_path / "a.pkg"
     write_package(path, [texture("T0", b"abc"), include("Other")], "uncompressed")
 
@@ -159,7 +159,7 @@ def test_texture_and_include_bytes(tmp_path, small_chunks):
     )
 
 
-def test_atlas_bytes_written(tmp_path, small_chunks):
+def test_written_atlas_has_the_expected_bytes(tmp_path, small_chunks):
     path = tmp_path / "a.pkg_manifest"
     write_package(path, [atlas("T0")], "uncompressed")
 
@@ -169,7 +169,7 @@ def test_atlas_bytes_written(tmp_path, small_chunks):
     assert written[9:] == ATLAS_FIELDS + b"\xff"
 
 
-def test_atlas_bytes_read(tmp_path):
+def test_atlas_is_readable_from_known_bytes(tmp_path):
     path = tmp_path / "a.pkg_manifest"
     path.write_bytes(b"\x00\x00\x00\x07\xde\x00\x00\x00\x00" + ATLAS_FIELDS + b"\xff")
 
@@ -189,6 +189,7 @@ def test_atlas_bytes_read(tmp_path):
         (3, {"isAlpha8": False}),
         (4, {}),
     ],
+    ids=[f"version {version}" for version in range(5)],
 )
 def test_older_atlas_versions_drop_only_newer_fields(tmp_path, small_chunks, version, lost):
     path = tmp_path / "a.pkg"
@@ -200,7 +201,7 @@ def test_older_atlas_versions_drop_only_newer_fields(tmp_path, small_chunks, ver
     assert entry.subAtlases == [sub_atlas(**lost)]
 
 
-def test_atlas_with_included_texture(tmp_path, small_chunks):
+def test_atlas_keeps_its_included_texture(tmp_path, small_chunks):
     path = tmp_path / "a.pkg"
     entry = AtlasEntry()
     entry.version = 4
@@ -258,7 +259,7 @@ def test_texture_without_atlas_can_be_written(tmp_path, small_chunks):
     raises=lz4.block.LZ4BlockError,
     reason="A stored chunk in a compressed package is read as compressed",
 )
-def test_stored_chunk_in_compressed_package(tmp_path, small_chunks):
+def test_stored_chunk_in_compressed_package_is_readable(tmp_path, small_chunks):
     path = tmp_path / "a.pkg"
     chunk = b"\xcc\x05Other\xff".ljust(small_chunks - 4, b"\x00")
     path.write_bytes(b"\x20\x00\x00\x07" + b"\x00" + chunk)
@@ -270,7 +271,7 @@ def test_stored_chunk_in_compressed_package(tmp_path, small_chunks):
     raises=KeyError,
     reason="Spine text length counts characters instead of bytes",
 )
-def test_spine_text_with_accents(tmp_path, small_chunks):
+def test_spine_text_keeps_its_accents(tmp_path, small_chunks):
     path = tmp_path / "a.pkg"
     write_package(path, [spine("Hero", data="caf\u00e9 noir")])
 
@@ -326,6 +327,7 @@ def test_name_longer_than_255_characters_is_refused(tmp_path, small_chunks):
         ({"mode": "w", "compressor": "zip"}, "Invalid compressor"),
         ({"mode": "w", "version": 6}, "Invalid version"),
     ],
+    ids=["mode", "compressor", "version"],
 )
 def test_open_package_refuses_bad_arguments(tmp_path, arguments, message):
     path = tmp_path / "a.pkg"

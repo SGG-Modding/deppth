@@ -49,6 +49,7 @@ def test_list_works_without_a_manifest(workdir, listed):
         (["T0", "Other"], ["One/T0", "Two/Other"]),
         (["Missing"], []),
     ],
+    ids=["one name", "wildcard", "two names", "no match"],
 )
 def test_list_matches_patterns_with_the_file_name(workdir, listed, patterns, expected):
     write_package("a.pkg", [texture("One/T0"), texture("One/T1"), texture("Two/Other")])

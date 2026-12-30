@@ -119,7 +119,7 @@ def test_extract_writes_other_entries_to_their_folders(workdir, run_cli):
     assert (workdir / "out/manifest/includes.txt").read_text().split() == ["Other", "More"]
 
 
-def test_extract_only_matching_entries(workdir, run_cli):
+def test_extract_writes_only_matching_entries(workdir, run_cli):
     write_launch_package()
 
     run_cli("extract", "Launch.pkg", "-t", "out", "-e", "*1")
@@ -155,7 +155,7 @@ def test_extract_again_keeps_edited_images(workdir, run_cli):
     assert pixels_in(edited) == {GREEN}
 
 
-def test_extract_subtextures(workdir, run_cli):
+def test_extract_writes_each_subtexture_to_its_own_file(workdir, run_cli):
     write_launch_package()
 
     run_cli("extract", "Launch.pkg", "-t", "out", "-s")
@@ -196,6 +196,7 @@ def test_extracted_subtexture_gets_its_margin_back(workdir, run_cli):
 @pytest.mark.parametrize(
     "options, expected",
     [([], {"a.png": RED}), (["--include-mip"], {"a.png": RED, "a_1.png": GREEN})],
+    ids=["default", "--include-mip"],
 )
 def test_smaller_mip_copies_are_extracted_only_on_request(workdir, run_cli, options, expected):
     sprites = [sprite("a"), sprite("a", 8, isMip=True)]
@@ -285,7 +286,7 @@ def test_pack_uses_the_edited_image(workdir, run_cli):
     assert sheets["bin/Win/Atlases/T1"].tobytes() == solid(GREEN).tobytes()
 
 
-def test_pack_only_matching_entries(workdir, run_cli):
+def test_pack_includes_only_matching_entries(workdir, run_cli):
     write_launch_package()
     run_cli("extract", "Launch.pkg")
 

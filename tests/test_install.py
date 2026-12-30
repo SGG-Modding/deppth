@@ -141,7 +141,7 @@ def test_no_command_prints_help_and_fails(run_cli, capsys):
     assert all(name in output for name, _ in COMMANDS)
 
 
-@pytest.mark.parametrize("arguments", [["unknown"], ["list"], ["extract", "a.pkg", "--unknown"]])
+@pytest.mark.parametrize("arguments", [["unknown"], ["list"], ["extract", "a.pkg", "--unknown"]], ids=" ".join)
 def test_wrong_arguments_are_refused(run_cli, arguments):
     with pytest.raises(SystemExit) as stop:
         run_cli(*arguments)

@@ -1,5 +1,6 @@
 pytest>=8
 pytest-cov>=6
+pytest-testdox>=3.1
 diff-cover>=9
 scipy>=1.11
 setuptools>=77
